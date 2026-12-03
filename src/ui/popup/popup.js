@@ -104,7 +104,7 @@
         return `正在翻译 ${state.progress.done}/${state.progress.total} 段（${state.progress.chars} 字符）`;
       case 'done': {
         if (state.note === 'no-units') return '没有找到可翻译的段落（可能整页都是代码或被规则跳过）';
-        if (state.note === 'same-language') return '页面语言已是目标语言，无需翻译';
+        if (state.note === 'same-language') return '页面内容都已是目标语言，无需翻译';
         return `${summarizeStats(state)} · ${(state.stats.elapsedMs / 1000).toFixed(1)}s`;
       }
       case 'paused':

@@ -66,6 +66,8 @@
       this.truncated = false;
 
       this.memo = new Map();
+      /** 单元级源语言缓存（同一段文本只判一次，避免重复调检测器） */
+      this.unitLang = new Map();
       /** 原地替换的快照：Map<Text, {original, applied}>，restore 时逐条还原 */
       this.replacedTexts = new Map();
       /** 来自 IndexedDB 的命中（text -> translation），启动时批量预取 */
@@ -123,6 +125,7 @@
       this.cacheEnabled = opts.cache !== false;
       this.prefetched.clear();
       this.pendingWrites.length = 0;
+      this.unitLang.clear();
       this.error = null;
       this.note = null;
       this.stats = emptyStats();
@@ -151,9 +154,20 @@
         return { ok: true, data: this.snapshot() };
       }
 
+      // 快路径：**每一段**都已是目标语言，才整页不翻。
+      // 只要还夹着一段外语，就必须继续走（按单元逐段判定），不能因为样本是中文就整页放弃。
+      const targetLike = this.units.filter((unit) => CLT.lang.looksLikeTarget(unit.text, target));
+      if (targetLike.length === this.units.length) {
+        this.status = STATUS.DONE;
+        this.note = 'same-language';
+        this.finishedAt = Date.now();
+        return { ok: true, data: this.snapshot() };
+      }
+
       let resolvedSource = source;
       if (source === 'auto') {
-        const detection = await CLT.detector.resolveSource(this.sampleText(), { target });
+        // 样本只取"非目标语言"的单元：否则混合页面会被中文样本带偏，判成整页中文
+        const detection = await CLT.detector.resolveSource(this.sampleText(target), { target });
         if (!detection.ok) {
           this.status = STATUS.ERROR;
           this.error = detection.error;
@@ -167,7 +181,8 @@
       this.pairInfo = { src: resolvedSource, tgt: target };
       this.enginePair = { source: resolvedSource, target };
 
-      if (CLT.lang.isSameLanguage(resolvedSource, target)) {
+      // 页面语言 == 目标语言，且没有任何"明确属于别的文字"的单元 → 才算整页无需翻译
+      if (CLT.lang.isSameLanguage(resolvedSource, target) && !this.hasForeignUnits(target)) {
         this.status = STATUS.DONE;
         this.note = 'same-language';
         this.finishedAt = Date.now();
@@ -248,15 +263,81 @@
 
     /* ---------- 内部：主循环 ---------- */
 
-    sampleText() {
+    /**
+     * 取样：只取"不是目标语言"的单元做源语言判定
+     * 混合页面里如果拿中文段落当样本，会把整页判成中文，外语段落就永远翻不了。
+     */
+    sampleText(target) {
       const parts = [];
       let chars = 0;
+
       for (const unit of this.units) {
+        if (CLT.lang.looksLikeTarget(unit.text, target)) continue;
         if (chars >= 500) break;
         parts.push(unit.text);
         chars += unit.text.length;
       }
+
+      // 兜底：全都像目标语言时退回全文取样（此时上层已走同样的快路径，正常不会到这里）
+      if (!parts.length) {
+        for (const unit of this.units) {
+          if (chars >= 500) break;
+          parts.push(unit.text);
+          chars += unit.text.length;
+        }
+      }
+
       return parts.join(' ').slice(0, 600);
+    }
+
+    /**
+     * 页面里是否存在"明确属于别的文字"的单元
+     * 目标是中文这类文字可判的语言时，凡不是目标文字的都算外语；
+     * 目标是拉丁语系时，只能靠"明显是另一种文字"（如中文单元）来判断。
+     */
+    hasForeignUnits(target) {
+      const targetScript = CLT.lang.scriptedTarget(target);
+
+      return this.units.some((unit) => {
+        const scripted = CLT.lang.scriptLanguage(unit.text);
+        if (scripted) return !CLT.lang.isSameLanguage(scripted, target);
+        return !!targetScript && !CLT.lang.looksLikeTarget(unit.text, target);
+      });
+    }
+
+    /**
+     * 单元级源语言：返回 null 表示"这段已经是目标语言，直接跳过"
+     *
+     * 阶梯：文字占比已是目标语言 → 文字种类可判 → 沿用页面级源语言 → 问检测器（按文本缓存）
+     */
+    async resolveUnitSource(unit) {
+      const target = this.pairInfo.tgt;
+      const text = unit.text;
+
+      if (CLT.lang.looksLikeTarget(text, target)) return null;
+
+      const scripted = CLT.lang.scriptLanguage(text);
+      if (scripted) {
+        return CLT.lang.isSameLanguage(scripted, target) ? null : CLT.lang.toUiCode(scripted);
+      }
+
+      const pageSource = this.pairInfo.src;
+      if (pageSource && pageSource !== 'auto' && !CLT.lang.isSameLanguage(pageSource, target)) {
+        return pageSource;
+      }
+
+      // 页面语言 == 目标语言，但这段不是目标文字 → 只能问检测器（同一段文本只问一次）
+      if (this.unitLang.has(text)) return this.unitLang.get(text);
+
+      let resolved = pageSource;
+      const detection = await CLT.detector.resolveSource(text, { target });
+      if (detection.ok) {
+        const same =
+          detection.data.sameLanguage || CLT.lang.isSameLanguage(detection.data.lang, target);
+        resolved = same ? null : detection.data.lang;
+      }
+      this.unitLang.set(text, resolved);
+      return resolved;
     }
 
     async run() {
@@ -396,9 +477,9 @@
         }
       }
 
-      // 逐段兜底：页面级语言判定只看样本，混合语言页面里"本来就是目标语言"的段落
-      // 绝不能进模型被二次创作（中文进中文模型只会被改写）。
-      if (CLT.lang.looksLikeTarget(unit.text, this.pairInfo.tgt)) {
+      // 逐段判定：已是目标语言的跳过，外语段落用它自己的源语言翻译
+      const unitSource = await this.resolveUnitSource(unit);
+      if (!unitSource) {
         this.stats.skipped += 1;
         this.stats.skippedSameLanguage += 1;
         return;
@@ -423,7 +504,7 @@
 
       let output;
       try {
-        output = await this.translateText(unit.text);
+        output = await this.translateText(unit.text, unitSource);
       } catch (err) {
         const code = err && err.code;
         if (FATAL_CODES.has(code) || code === ERROR_CODES.CANCELLED) throw err;
@@ -489,12 +570,17 @@
     }
 
     /** 超长段落按句子切分后串行翻译，再拼回去 */
-    async translateText(text) {
+    async translateText(text, source) {
       const chunks = CLT.domRules.splitForTranslation(text, LIMITS.PAGE_CHUNK_CHARS);
       const parts = [];
+      // 混合页面里每段可能有自己的源语言，不能统一用页面级语言对
+      const pair = {
+        source: source || this.enginePair.source,
+        target: this.pairInfo.tgt
+      };
 
       for (const chunk of chunks) {
-        const result = await CLT.engine.translate(chunk, this.enginePair, {
+        const result = await CLT.engine.translate(chunk, pair, {
           signal: this.controller ? this.controller.signal : undefined
         });
         if (!result.ok) {

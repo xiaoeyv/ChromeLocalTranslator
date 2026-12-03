@@ -359,6 +359,12 @@ function spans() {
   return document.querySelectorAll('[data-clt="tr"]');
 }
 
+/** 该元素后面是否紧跟一条双语译文节点（块级插入模式） */
+function hasTranslationAfter(element) {
+  const next = element.nextElementSibling;
+  return !!(next && typeof next.getAttribute === 'function' && next.getAttribute('data-clt') === 'tr');
+}
+
 /* ---------------- 用例 ---------------- */
 
 (async () => {
@@ -673,6 +679,68 @@ function spans() {
     state.texts.every((text) => !/[\u4e00-\u9fff]/.test(text)),
     state.texts
   );
+
+  /* 7.10 整页都是目标语言 → 仍然整页跳过（快路径） */
+  resetPage();
+  const zhOnly1 = new FakeElement('p', { text: '第一段中文内容，不需要任何翻译。' });
+  const zhOnly2 = new FakeElement('p', { text: '第二段中文内容，同样不需要翻译。' });
+  document.body.appendChild(zhOnly1);
+  document.body.appendChild(zhOnly2);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'auto', target: 'zh-Hans', dynamic: false });
+  const allZhSnap = translator.snapshot();
+
+  check(
+    '整页都是目标语言 → 直接 done / same-language',
+    allZhSnap.status === 'done' && allZhSnap.note === 'same-language',
+    { status: allZhSnap.status, note: allZhSnap.note }
+  );
+  check('整页同语言时一次模型都没调用', state.translateCalls === 0, state.translateCalls);
+  check('没有任何译文插入', document.querySelectorAll('[data-clt="tr"]').length === 0);
+
+  /* 7.11 混合页面：中文段落跳过，英文段落照翻 */
+  resetPage();
+  const mixedZh = new FakeElement('p', { text: '页面主体是中文，这一段已经是中文了。' });
+  const mixedEn = new FakeElement('p', { text: 'This English paragraph is mixed into a Chinese page.' });
+  document.body.appendChild(mixedZh);
+  document.body.appendChild(mixedEn);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'auto', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  const mixedSnap = translator.snapshot();
+
+  check('混合页面不再整页跳过', mixedSnap.note !== 'same-language', mixedSnap.note);
+  check(
+    '中文段落原样保留、无译文',
+    !hasTranslationAfter(mixedZh) && mixedZh.textContent === '页面主体是中文，这一段已经是中文了。',
+    mixedZh.textContent
+  );
+  check('英文段落被翻译', hasTranslationAfter(mixedEn));
+  check('英文段用 en 作为源语言', state.pairs[0] && state.pairs[0].source === 'en', state.pairs[0]);
+  check('统计里 1 段被判为已是目标语言', mixedSnap.stats.skippedSameLanguage === 1, mixedSnap.stats);
+
+  /* 7.12 目标语言是英文：英文段落跳过，中文段落翻成英文 */
+  resetPage();
+  const enTargetP = new FakeElement('p', { text: 'This page is mostly written in English already.' });
+  const zhSourceP = new FakeElement('p', { text: '这一段是中文，需要被翻译成英文。' });
+  document.body.appendChild(enTargetP);
+  document.body.appendChild(zhSourceP);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'auto', target: 'en', dynamic: false });
+  await waitIdle(translator);
+  const enTargetSnap = translator.snapshot();
+
+  check(
+    '目标英文时，英文段落被跳过（不重复插一条译文）',
+    !hasTranslationAfter(enTargetP),
+    enTargetP.textContent.slice(0, 24)
+  );
+  check('目标英文时，中文段落被翻译', hasTranslationAfter(zhSourceP));
+  check('中文段的源语言按单元判定为 zh', state.pairs[0] && state.pairs[0].source === 'zh-Hans', state.pairs[0]);
+  check('统计里记录了跳过的同语言段落', enTargetSnap.stats.skippedSameLanguage === 1, enTargetSnap.stats);
 
   /* 7b. 空转防御：收集到单元却一段没处理 */
   const guard = new CLT.content.PageTranslator();

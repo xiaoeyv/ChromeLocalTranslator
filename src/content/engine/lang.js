@@ -99,6 +99,17 @@
   const TARGET_SCRIPT_RATIO = 0.2;
 
   /**
+   * 目标语言是否有可判定的文字（返回语言族，如 'zh' / 'ja'；拉丁语系返回 null）
+   * 用来判断"能否只靠文字就把外语单元挑出来"
+   */
+  function scriptedTarget(target) {
+    const api = toApiCode(target);
+    if (!api) return null;
+    const family = api.split('-')[0].toLowerCase();
+    return TARGET_SCRIPT[family] ? family : null;
+  }
+
+  /**
    * 这段文本是否已经是目标语言（廉价启发式，不调用模型）
    *
    * 为什么需要它：整页翻译的语言判定是**页面级**的（取前几段做样本），
@@ -190,6 +201,7 @@
     isSupported,
     isSameLanguage,
     looksLikeTarget,
+    scriptedTarget,
     pairKey,
     label,
     selectableCodes,

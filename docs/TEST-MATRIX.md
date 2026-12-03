@@ -14,11 +14,11 @@ node tools/smoke-engine.cjs           # 56 项
 node tools/smoke-sw.cjs               # 19 项
 node tools/smoke-card.cjs             # 13 项
 node tools/smoke-page.cjs             # 107 项
-node tools/smoke-page-translator.cjs  # 75 项
+node tools/smoke-page-translator.cjs  # 87 项
 node tools/smoke-cache.cjs            # 23 项
 ```
 
-合计 **293 项**自动化断言（不含审计的 12 项静态检查）。
+合计 **305 项**自动化断言（不含审计的 12 项静态检查）。
 
 | 脚本 | 覆盖的关键行为 |
 |---|---|
@@ -101,6 +101,9 @@ node tools/smoke-cache.cjs            # 23 项
 | E26 | 源语言判不出 | 选中极短拉丁文本（如 `café`）划词 | 卡片提示「无法可靠识别源语言」，并给「手动指定源语言」按钮跳设置 | `[auto]`+`[manual]` |
 | E27 | 非 ASCII 但文字可判 | 选中中日韩/泰/阿拉伯等文本，源语言 auto | 不报错：按文字种类判定并正常翻译 | `[auto]`+`[manual]` |
 | E28 | 文本已是目标语言 | 目标 zh，选中中文 | 不调用模型，原文原样展示，文案「原文已是目标语言」 | `[auto]`+`[manual]` |
+| E29 | 混排页面逐段判定 | 中英混排页面（目标 zh）整页翻译 | 中文段落跳过、英文段落翻译；不再整页提示「已是目标语言」 | `[auto]`+`[manual]` |
+| E30 | 反向混排 | 英文页面中夹一段中文（目标 en） | 英文段落跳过、中文段落翻成英文，每段用自己的源语言 | `[auto]`+`[manual]` |
+| E31 | 整页同语言快路径 | 纯中文页面（目标 zh） | 直接提示无需翻译，**一次模型调用都没有** | `[auto]`+`[manual]` |
 
 ---
 

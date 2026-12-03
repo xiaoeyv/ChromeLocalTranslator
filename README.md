@@ -8,7 +8,7 @@
 ![ZIP](https://img.shields.io/badge/ZIP-86%20KB-informational)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-orange)
 ![Host permissions](https://img.shields.io/badge/host%20permissions-0-brightgreen)
-![Tests](https://img.shields.io/badge/tests-293%20passed-success)
+![Tests](https://img.shields.io/badge/tests-305%20passed-success)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![CI](https://github.com/xiaoeyv/ChromeLocalTranslator/actions/workflows/ci.yml/badge.svg)
 
