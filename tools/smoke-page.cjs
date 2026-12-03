@@ -353,6 +353,14 @@ check('中文句号同样作为切分点', chunks.length > 1 && chunks.every((ch
 
 /* ---------- 5. 文本分类（回归） ---------- */
 
+check('文件名不翻译（PRIVACY.md）', rules.classifyText('PRIVACY.md') === 'filename');
+check('配置文件名不翻译（eslint.config.js）', rules.classifyText('eslint.config.js') === 'filename');
+check('普通句子不会被当成文件名', rules.classifyText('This is a file.') === null);
+check('短标识不翻译（zh-Hans）', rules.classifyText('zh-Hans') === 'identifier');
+check('自定义元素名不翻译（relative-time）', rules.classifyText('relative-time') === 'identifier');
+check('普通单词仍然翻译', rules.classifyText('Privacy') === null);
+check('多词短句仍然翻译', rules.classifyText('Privacy first') === null);
+check('relative-time 元素整棵跳过', rules.shouldSkipElement(el('relative-time')) === 'tag:relative-time');
 check('纯 URL 跳过', rules.classifyText('https://example.com/a/b') === 'url');
 check('纯数字跳过', rules.classifyText('12345') === 'no-letter');
 check('正常句子可翻译', rules.classifyText('Hello world') === null);

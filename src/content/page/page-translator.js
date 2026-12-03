@@ -217,30 +217,55 @@
     restore() {
       this.cancel();
 
-      // 1) 先还原被原地替换的文本节点
+      // 1) 先还原被原地替换的文本节点（同一行里可能同时存在"改文本"和"插节点"两种痕迹）
       let restoredText = 0;
+      let skippedText = 0;
+
       for (const [node, record] of this.replacedTexts) {
         try {
-          if (!node || !node.isConnected) continue; // 框架重渲染后节点已失效，跳过即可
-          if (node.nodeValue !== record.applied) continue; // 页面自己改过，不覆盖
+          if (!node || !node.isConnected) {
+            skippedText += 1; // 框架重渲染后节点已失效，没什么可还原的
+            continue;
+          }
+          if (node.nodeValue !== record.applied) {
+            skippedText += 1; // 页面自己改过，不能覆盖用户看到的新内容
+            continue;
+          }
           node.nodeValue = record.original;
           restoredText += 1;
         } catch (err) {
-          // 单个节点失败不影响整体恢复
+          skippedText += 1;
         }
       }
       this.replacedTexts.clear();
 
-      // 2) 再删除双语插入节点
+      // 2) 再删除双语插入节点；两条选择器都跑一遍：
+      //    正常情况靠 data-clt，万一页面框架把属性剥掉了，还有 .clt-tr 类名兜底
       let removed = 0;
       document.querySelectorAll('[data-clt="tr"]').forEach((node) => {
         node.remove();
         removed += 1;
       });
+      document.querySelectorAll('.clt-tr').forEach((node) => {
+        node.remove();
+        removed += 1;
+      });
+
       document.querySelectorAll('[data-clt-state]').forEach((element) => {
         element.removeAttribute('data-clt-state');
       });
       CLT.pageStyles.remove();
+
+      this.lastRestore = { removed, restoredText, skippedText };
+      if (skippedText) {
+        console.warn(
+          `[CLT] 恢复原文时跳过 ${skippedText} 处原地替换（节点已失效或页面已改写）`
+        );
+      }
+      console.info(
+        `[CLT] 恢复原文：移除 ${removed} 个译文节点，还原 ${restoredText} 处原地替换`
+      );
+
       removed += restoredText;
 
       this.units = [];

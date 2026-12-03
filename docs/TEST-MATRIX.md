@@ -13,12 +13,12 @@ node tools/audit.cjs                  # 发布前审计：权限/隐私/危险 A
 node tools/smoke-engine.cjs           # 56 项
 node tools/smoke-sw.cjs               # 19 项
 node tools/smoke-card.cjs             # 13 项
-node tools/smoke-page.cjs             # 107 项
-node tools/smoke-page-translator.cjs  # 87 项
+node tools/smoke-page.cjs             # 115 项
+node tools/smoke-page-translator.cjs  # 104 项
 node tools/smoke-cache.cjs            # 23 项
 ```
 
-合计 **305 项**自动化断言（不含审计的 12 项静态检查）。
+合计 **330 项**自动化断言（不含审计的 12 项静态检查）。
 
 | 脚本 | 覆盖的关键行为 |
 |---|---|
@@ -104,6 +104,9 @@ node tools/smoke-cache.cjs            # 23 项
 | E29 | 混排页面逐段判定 | 中英混排页面（目标 zh）整页翻译 | 中文段落跳过、英文段落翻译；不再整页提示「已是目标语言」 | `[auto]`+`[manual]` |
 | E30 | 反向混排 | 英文页面中夹一段中文（目标 en） | 英文段落跳过、中文段落翻成英文，每段用自己的源语言 | `[auto]`+`[manual]` |
 | E31 | 整页同语言快路径 | 纯中文页面（目标 zh） | 直接提示无需翻译，**一次模型调用都没有** | `[auto]`+`[manual]` |
+| E32 | 行内有复杂单元格 | 表格一行：一格是短链接、一格内嵌 `<div>` | 整行都走双语插入，不会一格里插节点、另一格改文本 | `[auto]`+`[manual]` |
+| E33 | 短标识与元信息 | 页面含 `PRIVACY.md`、`zh-Hans`、`<relative-time>` | 均不翻译，页面保持干净 | `[auto]`+`[manual]` |
+| E34 | 混合痕迹恢复 | 同页既有控件原地替换、又有双语插入 | 一次恢复全部清空：文本还原、节点移除、标记清空、无半截译文 | `[auto]`+`[manual]` |
 
 ---
 

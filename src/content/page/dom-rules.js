@@ -15,7 +15,9 @@
     'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'TITLE',
     'SVG', 'MATH', 'CANVAS', 'IFRAME', 'OBJECT', 'EMBED', 'VIDEO', 'AUDIO', 'TRACK',
     'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'OPTGROUP', 'DATALIST',
-    'PRE', 'CODE', 'KBD', 'SAMP', 'VAR'
+    'PRE', 'CODE', 'KBD', 'SAMP', 'VAR',
+    // 相对时间（GitHub 等站点用自定义元素）：翻出来既生硬又和双语对照搅在一起
+    'RELATIVE-TIME'
   ]);
 
   /** 硬跳过（标签 + 属性 + 类名），由 SKIP_TAGS 派生，避免两处维护 */
@@ -37,6 +39,25 @@
   const HASH_LIKE = /^[0-9a-f]{7,64}$/i;
   const PATH_LIKE = /^(\/|\.\/|\.\.\/|~\/|[A-Za-z]:\\)[\w\-./\\]*$/;
   const HAS_LETTER = /\p{L}/u;
+
+  /**
+   * 文件名（带已知扩展名）：翻译它只会得到"隐私.md"这种不自然的结果
+   * 用扩展名白名单而不是"含点即算"，避免把 "This is a sentence." 误判成文件名
+   */
+  const FILE_EXT = [
+    'md', 'markdown', 'json', 'jsonc', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'css', 'scss', 'sass', 'less',
+    'html', 'htm', 'xml', 'yml', 'yaml', 'toml', 'ini', 'cfg', 'conf', 'lock', 'txt', 'log', 'env',
+    'py', 'rb', 'go', 'rs', 'java', 'kt', 'kts', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'php',
+    'sh', 'bash', 'zsh', 'bat', 'ps1', 'svg', 'png', 'jpe?g', 'gif', 'webp', 'ico',
+    'pdf', 'zip', 'gz', 'tar', 'xz', 'mp[34]', 'wav', 'wasm'
+  ].join('|');
+  const FILE_LIKE = new RegExp(`^[\\w$][\\w$.-]*\\.(?:${FILE_EXT})$`, 'i');
+
+  /**
+   * 短标识（zh-Hans、data-component、relative-time、UTF-8…）
+   * 单个 token、含分隔符且无空格：这类是标识符而不是自然语言，翻译只会更糟
+   */
+  const IDENTIFIER_LIKE = /^[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)+$/;
 
   /** @returns {string|null} 命中的跳过原因，null 表示可翻译 */
   function getSkipReason(element) {
@@ -70,6 +91,8 @@
     if (VERSION_LIKE.test(text)) return 'version';
     if (HASH_LIKE.test(text)) return 'hash';
     if (PATH_LIKE.test(text)) return 'path';
+    if (FILE_LIKE.test(text)) return 'filename';
+    if (IDENTIFIER_LIKE.test(text)) return 'identifier';
     return null;
   }
 

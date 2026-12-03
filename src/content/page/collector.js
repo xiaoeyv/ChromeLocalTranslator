@@ -133,37 +133,52 @@
 
   /**
    * 整组统一模式后一次性产出单元
+   *
    * 同一行里混用「原地替换 + 双语插入」会撑开行高、破坏对齐，所以先整组投票。
-   * @returns {boolean} true 表示本组已处理完（调用方不再递归）
+   * 关键补充：只要有一个同级项**结构复杂**（单元格里再套块级容器、li 里嵌子列表），
+   * 整组放弃"原地替换"，统一降级为双语插入 —— 否则那个复杂项只能递归处理，
+   * 就会出现"这一格插译文、那一格改文本"的混搭。
+   *
+   * @param {boolean} forceBlock 上层已要求本子树只用双语模式
    */
-  function emitGroup(peers, push) {
-    const items = [];
+  function emitGroup(peers, push, visit, forceBlock) {
+    const simple = [];
+    const complex = [];
 
     for (const peer of peers) {
       if (rules.isControlRegion(peer)) {
-        items.push({ el: peer, control: true, text: '' });
+        simple.push({ el: peer, control: true, text: '' });
         continue;
       }
-      // 有复杂结构（嵌套列表、单元格里再套块级容器）→ 交回常规递归，避免破坏结构
-      if (!isTextBlock(peer)) return false;
-      items.push({
-        el: peer,
-        control: false,
-        text: rules.normalizeText(rules.textOfBlock(peer), { preserveNewlines: true })
-      });
+      if (isTextBlock(peer)) {
+        simple.push({
+          el: peer,
+          control: false,
+          text: rules.normalizeText(rules.textOfBlock(peer), { preserveNewlines: true })
+        });
+        continue;
+      }
+      complex.push(peer);
     }
 
-    const mode = rules.electGroupMode({
-      hasControl: items.some((item) => item.control || rules.isShortLabelRegion(item.el, item.text)),
-      texts: items.map((item) => item.text)
-    });
+    const mode =
+      forceBlock || complex.length
+        ? 'block'
+        : rules.electGroupMode({
+            hasControl: simple.some(
+              (item) => item.control || rules.isShortLabelRegion(item.el, item.text)
+            ),
+            texts: simple.map((item) => item.text)
+          });
 
-    for (const item of items) {
-      if (mode === 'inplace') collectInPlace(item.el, push);
+    for (const item of simple) {
+      // 控件项始终原地替换：往导航/按钮里塞块级节点本来就是错的
+      if (item.control || mode === 'inplace') collectInPlace(item.el, push);
       else push(makeBlockUnit(item.el, item.text));
     }
 
-    return true;
+    // 复杂项递归时强制双语，保证整组不出现混搭
+    for (const peer of complex) visit(peer, mode === 'block');
   }
 
   /**
@@ -191,7 +206,7 @@
       if (units.length >= maxUnits) truncated = true;
     };
 
-    const visit = (element) => {
+    const visit = (element, forceBlock) => {
       if (!element || element.nodeType !== 1) return;
       if (truncated) return;
       // 自身 + 祖先链双重校验：任何从子树开始收集的入口都不会漏进 style/script/code
@@ -199,6 +214,7 @@
       if (rules.shouldSkipElement(element)) return;
 
       // 控件/导航优先：整体进入原地替换模式，不再做块级判断
+      // （控件区不受 forceBlock 影响：往导航/按钮里塞块级节点本来就会破版）
       if (rules.isControlRegion(element)) {
         collectInPlace(element, push);
         return;
@@ -206,11 +222,14 @@
 
       // 表格一行 / 一个列表 / 卡片行：先整组统一模式，避免同一行里两种策略并存
       const peers = peerElementsOf(element);
-      if (peers && emitGroup(peers, push)) return;
+      if (peers) {
+        emitGroup(peers, push, visit, !!forceBlock);
+        return;
+      }
 
       if (isTextBlock(element)) {
         const text = rules.normalizeText(rules.textOfBlock(element), { preserveNewlines: true });
-        if (rules.isShortLabelRegion(element, text)) {
+        if (!forceBlock && rules.isShortLabelRegion(element, text)) {
           collectInPlace(element, push);
           return;
         }
@@ -221,11 +240,11 @@
       const children = element.children;
       for (let i = 0; i < children.length; i += 1) {
         if (truncated) return;
-        visit(children[i]);
+        visit(children[i], forceBlock);
       }
     };
 
-    if (root) visit(root);
+    if (root) visit(root, false);
 
     return { units, chars, truncated };
   }

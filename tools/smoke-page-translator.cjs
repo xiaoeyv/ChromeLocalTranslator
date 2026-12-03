@@ -177,15 +177,31 @@ class FakeDocument {
     return this.body.find((node) => node.getAttribute('id') === id, [])[0] || null;
   }
 
-  /** 只支持 [attr="value"] 与 [attr] 两种形式 */
+  /** 支持 [attr] / [attr="value"] / .class 三种形式 */
   querySelectorAll(selector) {
-    const match = selector.match(/^\[([\w-]+)(?:="([^"]*)")?\]$/);
-    if (!match) return [];
-    const [, name, value] = match;
-    return this.body.find((node) => {
-      if (!node.hasAttribute(name)) return false;
-      return value === undefined ? true : node.getAttribute(name) === value;
-    }, []);
+    const attrMatch = selector.match(/^\[([\w-]+)(?:="([^"]*)")?\]$/);
+    if (attrMatch) {
+      const [, name, value] = attrMatch;
+      return this.body.find((node) => {
+        if (!node.hasAttribute(name)) return false;
+        return value === undefined ? true : node.getAttribute(name) === value;
+      }, []);
+    }
+
+    const classMatch = selector.match(/^\.([\w-]+)$/);
+    if (classMatch) {
+      const wanted = classMatch[1];
+      return this.body.find(
+        (node) => typeof node.className === 'string' && node.className.split(/\s+/).includes(wanted),
+        []
+      );
+    }
+
+    return [];
+  }
+
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] || null;
   }
 }
 
@@ -741,6 +757,111 @@ function hasTranslationAfter(element) {
   check('目标英文时，中文段落被翻译', hasTranslationAfter(zhSourceP));
   check('中文段的源语言按单元判定为 zh', state.pairs[0] && state.pairs[0].source === 'zh-Hans', state.pairs[0]);
   check('统计里记录了跳过的同语言段落', enTargetSnap.stats.skippedSameLanguage === 1, enTargetSnap.stats);
+
+  /* 7.13 一行里有结构复杂的单元格 → 整行降级为双语，不出现混搭 */
+  resetPage();
+  const trComplex = new FakeElement('tr');
+  const cellSimple = new FakeElement('td');
+  cellSimple.appendChild(new FakeElement('a', { text: 'Name' })); // 短标签 + 含链接：单独出现时本该原地替换
+  const cellNested = new FakeElement('td');
+  cellNested.appendChild(new FakeElement('div', { text: 'Nested block content inside a cell.' }));
+  trComplex.appendChild(cellSimple);
+  trComplex.appendChild(cellNested);
+  document.body.appendChild(trComplex);
+
+  // 对照组：同样的短格子，但没有复杂同级项 → 应当原地替换
+  const trSimple = new FakeElement('tr');
+  const cellLinkA = new FakeElement('td');
+  cellLinkA.appendChild(new FakeElement('a', { text: 'Status' }));
+  const cellLinkB = new FakeElement('td');
+  cellLinkB.appendChild(new FakeElement('a', { text: 'Owner' }));
+  trSimple.appendChild(cellLinkA);
+  trSimple.appendChild(cellLinkB);
+  document.body.appendChild(trSimple);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+
+  check(
+    '同行有复杂单元格时，短单元格也走双语（不原地替换）',
+    cellSimple.textContent.startsWith('Name') && cellSimple.textContent !== '译:Name',
+    cellSimple.textContent
+  );
+  check(
+    '复杂行插入 2 个双语节点（短格 + 嵌套块）',
+    trComplex.find((node) => node.hasAttribute('data-clt'), []).length === 2,
+    trComplex.find((node) => node.hasAttribute('data-clt'), []).length
+  );
+  check(
+    '对照组：没有复杂项时整行仍走原地替换',
+    cellLinkA.textContent === '译:Status' && cellLinkB.textContent === '译:Owner',
+    [cellLinkA.textContent, cellLinkB.textContent]
+  );
+
+  /* 7.14 混合痕迹一次性清理：原地替换 + 双语插入同页并存 */
+  resetPage();
+  const mixNav = new FakeElement('nav');
+  const mixLink = new FakeElement('a', { text: 'Pull requests' });
+  mixNav.appendChild(mixLink);
+  const mixBtn = new FakeElement('button', { text: 'Sign in' });
+  const mixPara = new FakeElement('p', { text: 'A paragraph that needs bilingual translation.' });
+  const mixRow = new FakeElement('tr');
+  const mixTd1 = new FakeElement('td', { text: 'Name' });
+  const mixTd2 = new FakeElement('td', { text: 'Status' });
+  mixRow.appendChild(mixTd1);
+  mixRow.appendChild(mixTd2);
+  document.body.appendChild(mixNav);
+  document.body.appendChild(mixBtn);
+  document.body.appendChild(mixPara);
+  document.body.appendChild(mixRow);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+
+  check('控件已原地替换', mixLink.textContent === '译:Pull requests', mixLink.textContent);
+  check('整行短文本已原地替换', mixTd1.textContent === '译:Name', mixTd1.textContent);
+  check('正文已插入双语节点', hasTranslationAfter(mixPara));
+
+  const cleaned = translator.restore();
+  check('restore 返回值包含两类痕迹（4 处文本 + 1 个节点）', cleaned === 5, cleaned);
+  check('链接文案已还原', mixLink.textContent === 'Pull requests', mixLink.textContent);
+  check('按钮文案已还原', mixBtn.textContent === 'Sign in', mixBtn.textContent);
+  check('单元格文案已还原', mixTd1.textContent === 'Name' && mixTd2.textContent === 'Status', [
+    mixTd1.textContent,
+    mixTd2.textContent
+  ]);
+  check('正文原文未被改写', mixPara.textContent === 'A paragraph that needs bilingual translation.');
+  check('插入节点已全部移除（data-clt）', document.querySelectorAll('[data-clt]').length === 0);
+  check('插入节点已全部移除（.clt-tr 兜底）', document.querySelectorAll('.clt-tr').length === 0);
+  check('原文块标记已清空', document.querySelectorAll('[data-clt-state]').length === 0);
+  check(
+    '恢复统计可核对（1 个节点 / 4 处文本 / 0 处跳过）',
+    translator.lastRestore.removed === 1 &&
+      translator.lastRestore.restoredText === 4 &&
+      translator.lastRestore.skippedText === 0,
+    translator.lastRestore
+  );
+
+  /* 7.15 属性被页面剥掉时，靠 .clt-tr 兜底也能清干净 */
+  resetPage();
+  const stripPara = new FakeElement('p', { text: 'Paragraph whose translation node loses its attribute.' });
+  document.body.appendChild(stripPara);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+
+  const orphan = stripPara.nextElementSibling;
+  check('翻译节点已插入', !!orphan && orphan.getAttribute('data-clt') === 'tr');
+  if (orphan) orphan.removeAttribute('data-clt'); // 模拟页面框架剥掉自定义属性
+
+  translator.restore();
+  check(
+    '属性丢失后仍能按类名清除，不留半截译文',
+    document.querySelectorAll('.clt-tr').length === 0 && !hasTranslationAfter(stripPara)
+  );
 
   /* 7b. 空转防御：收集到单元却一段没处理 */
   const guard = new CLT.content.PageTranslator();
