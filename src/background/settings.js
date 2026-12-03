@@ -15,6 +15,7 @@
     dynamicContent: (v) => typeof v === 'boolean',
     cacheEnabled: (v) => typeof v === 'boolean',
     cacheMaxEntries: (v) => Number.isInteger(v) && CLT.LIMITS.CACHE_MAX_ENTRY_OPTIONS.includes(v),
+    defaultMode: (v) => v === 'bilingual' || v === 'immersive',
     debug: (v) => typeof v === 'boolean'
   };
 

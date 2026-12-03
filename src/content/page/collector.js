@@ -69,25 +69,21 @@
   }
 
   /**
-   * 在控件子树内收集文本节点（原地替换模式）
+   * 取出子树里的文本节点（跳过硬跳过节点）
    * 用 childNodes 递归而不是 TreeWalker：真实 DOM 与测试桩都支持索引访问。
    */
-  function collectInPlace(root, push) {
+  function textNodesOf(root) {
+    const out = [];
+
     const walk = (element) => {
       const children = element.childNodes || [];
       for (let i = 0; i < children.length; i += 1) {
         const child = children[i];
 
         if (child.nodeType === 3) {
-          const raw = child.nodeValue || '';
-          const text = rules.normalizeText(raw);
-          // classifyText 会顺手过滤纯符号（图标占位）、纯数字、URL 这类"无有效字母"文本
-          if (!text) continue;
-          if (rules.classifyText(text, { minChars: 2 }) !== null) continue;
-          push(makeInPlaceUnit(child, text));
+          out.push(child);
           continue;
         }
-
         if (child.nodeType !== 1) continue;
         if (rules.shouldSkipElement(child)) continue;
         walk(child);
@@ -95,6 +91,38 @@
     };
 
     walk(root);
+    return out;
+  }
+
+  /** 在子树内逐个文本节点收集（控件区 / 复杂段落的原地替换） */
+  function collectInPlace(root, push) {
+    for (const node of textNodesOf(root)) {
+      const text = rules.normalizeText(node.nodeValue || '');
+      // classifyText 会顺手过滤纯符号（图标占位）、纯数字、URL 这类"无有效字母"文本
+      if (!text) continue;
+      if (rules.classifyText(text, { minChars: 2 }) !== null) continue;
+      push(makeInPlaceUnit(node, text));
+    }
+  }
+
+  /**
+   * 原地替换一个阅读块
+   *
+   * 只有一个文本节点时，把整段作为一个单元替换 —— 翻译质量与"整段送模型"一致；
+   * 含内联元素（链接、强调、`<br>`）时退化为逐文本节点替换，保住原有标记结构。
+   */
+  function emitInPlaceBlock(element, text, push) {
+    const nodes = textNodesOf(element);
+
+    if (nodes.length === 1) {
+      const value = rules.normalizeText(nodes[0].nodeValue || '');
+      if (value && rules.classifyText(value, { minChars: 2 }) === null) {
+        push(makeInPlaceUnit(nodes[0], text));
+        return;
+      }
+    }
+
+    collectInPlace(element, push);
   }
 
   /** 这些容器的直接子元素是「同级项」，必须整组统一模式 */
@@ -141,7 +169,7 @@
    *
    * @param {boolean} forceBlock 上层已要求本子树只用双语模式
    */
-  function emitGroup(peers, push, visit, forceBlock) {
+  function emitGroup(peers, push, visit, forceBlock, immersive) {
     const simple = [];
     const complex = [];
 
@@ -161,9 +189,13 @@
       complex.push(peer);
     }
 
-    const mode =
-      forceBlock || complex.length
-        ? 'block'
+    // 沉浸式下阅读区本来就是"全部原地替换"，不存在混搭问题，
+    // 因此不再受 forceBlock / 复杂项影响（复杂项也会被递归成原地替换）
+    const blocked = immersive ? false : forceBlock || complex.length > 0;
+    const mode = blocked
+      ? 'block'
+      : immersive
+        ? 'inplace'
         : rules.electGroupMode({
             hasControl: simple.some(
               (item) => item.control || rules.isShortLabelRegion(item.el, item.text)
@@ -173,11 +205,12 @@
 
     for (const item of simple) {
       // 控件项始终原地替换：往导航/按钮里塞块级节点本来就是错的
-      if (item.control || mode === 'inplace') collectInPlace(item.el, push);
+      if (item.control) collectInPlace(item.el, push);
+      else if (mode === 'inplace') emitInPlaceBlock(item.el, item.text, push);
       else push(makeBlockUnit(item.el, item.text));
     }
 
-    // 复杂项递归时强制双语，保证整组不出现混搭
+    // 双语模式下：复杂项递归时强制双语，保证整组不出现混搭
     for (const peer of complex) visit(peer, mode === 'block');
   }
 
@@ -190,6 +223,8 @@
     const opts = options || {};
     const maxUnits = Number.isInteger(opts.maxUnits) ? opts.maxUnits : LIMITS.PAGE_MAX_UNITS;
     const maxChars = Number.isInteger(opts.maxChars) ? opts.maxChars : LIMITS.PAGE_MAX_CHARS;
+    // 'bilingual'：阅读区插译文；'immersive'：阅读区就地替换文本
+    const immersive = opts.mode === 'immersive';
 
     const units = [];
     let chars = 0;
@@ -223,14 +258,18 @@
       // 表格一行 / 一个列表 / 卡片行：先整组统一模式，避免同一行里两种策略并存
       const peers = peerElementsOf(element);
       if (peers) {
-        emitGroup(peers, push, visit, !!forceBlock);
+        emitGroup(peers, push, visit, !!forceBlock, immersive);
         return;
       }
 
       if (isTextBlock(element)) {
         const text = rules.normalizeText(rules.textOfBlock(element), { preserveNewlines: true });
+        if (immersive) {
+          emitInPlaceBlock(element, text, push);
+          return;
+        }
         if (!forceBlock && rules.isShortLabelRegion(element, text)) {
-          collectInPlace(element, push);
+          emitInPlaceBlock(element, text, push);
           return;
         }
         push(makeBlockUnit(element, text));

@@ -11,14 +11,14 @@
 ```bash
 node tools/audit.cjs                  # 发布前审计：权限/隐私/危险 API/资源完整性
 node tools/smoke-engine.cjs           # 56 项
-node tools/smoke-sw.cjs               # 19 项
+node tools/smoke-sw.cjs               # 23 项
 node tools/smoke-card.cjs             # 13 项
 node tools/smoke-page.cjs             # 115 项
-node tools/smoke-page-translator.cjs  # 104 项
+node tools/smoke-page-translator.cjs  # 124 项
 node tools/smoke-cache.cjs            # 23 项
 ```
 
-合计 **330 项**自动化断言（不含审计的 12 项静态检查）。
+合计 **354 项**自动化断言（不含审计的 12 项静态检查）。
 
 | 脚本 | 覆盖的关键行为 |
 |---|---|
@@ -66,6 +66,10 @@ node tools/smoke-cache.cjs            # 23 项
 | F26 | 内联 CSS/JS 不泄漏 | 在 Google 首页或含内联 `<style>` 的页面整页翻译 | 页面中**不存在**含 CSS 属性名/值的 `.clt-tr`；译文只含正文 | `[auto]`+`[manual]` |
 | F27 | 整行模式统一 | 翻译含表格/卡片行的页面 | 同一行内要么全是原地替换、要么全是双语插入，不会一半一半；行高不被单独撑开 | `[auto]`+`[manual]` |
 | F28 | 同语言段落跳过 | 中英混排页面（源语言 en，目标 zh） | 中文段落原样保留、无译文、无模型调用；统计显示「已是目标语言 N 段」 | `[auto]`+`[manual]` |
+| F29 | 沉浸式模式 | Popup 切到「沉浸式」→ 翻译 | 阅读区原文被译文替换、无 `.clt-tr` 节点；控件区行为不变；含链接段落仍可点击 | `[auto]`+`[manual]` |
+| F30 | 模式热切换 | 已翻译页面在 Popup 切换双语 ↔ 沉浸 | 先恢复再重应用，无残留节点、无重复译文，切换接近瞬时（memo/缓存命中） | `[auto]`+`[manual]` |
+| F31 | 临时模式不落盘 | Popup 切换后重开 Popup / 重开 Options | Popup 记住当前页模式；Options 默认模式未被改写 | `[auto]`+`[manual]` |
+| F32 | 两种模式都能恢复 | 分别用两种模式翻译后点「恢复原文」 | 文本还原、节点移除、标记清空；沉浸式下原文逐字一致 | `[auto]`+`[manual]` |
 
 ---
 

@@ -863,6 +863,100 @@ function hasTranslationAfter(element) {
     document.querySelectorAll('.clt-tr').length === 0 && !hasTranslationAfter(stripPara)
   );
 
+  /* 7.16 沉浸式：阅读区就地替换，不插入任何节点 */
+  resetPage();
+  const imm1 = new FakeElement('p', { text: 'Immersive paragraph one in English.' });
+  const imm2 = new FakeElement('p', { text: 'Another immersive paragraph in English.' });
+  document.body.appendChild(imm1);
+  document.body.appendChild(imm2);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive' });
+  await waitIdle(translator);
+  const immSnap = translator.snapshot();
+
+  check('snapshot 记录当前模式', immSnap.mode === 'immersive', immSnap.mode);
+  check('沉浸式：段落文本被就地替换', imm1.textContent === '译:Immersive paragraph one in English.', imm1.textContent);
+  check('沉浸式：第二段同样替换', imm2.textContent === '译:Another immersive paragraph in English.');
+  check('沉浸式：页面里没有任何插入节点', document.querySelectorAll('[data-clt]').length === 0);
+  check('沉浸式：统计计入原地替换', immSnap.stats.inplace === 2 && immSnap.stats.translated === 2, immSnap.stats);
+
+  const immCleaned = translator.restore();
+  check('沉浸式恢复：原文逐字还原', imm1.textContent === 'Immersive paragraph one in English.', imm1.textContent);
+  check('沉浸式恢复：返回值计入还原数量', immCleaned === 2, immCleaned);
+  check(
+    '沉浸式恢复：无残留节点与标记',
+    document.querySelectorAll('[data-clt]').length === 0 &&
+      document.querySelectorAll('.clt-tr').length === 0 &&
+      document.querySelectorAll('[data-clt-state]').length === 0
+  );
+
+  /* 7.17 沉浸式 + 内联元素：按文本节点替换，保住 <a> 结构 */
+  resetPage();
+  const richPara = new FakeElement('p');
+  const richText1 = makeTextNode('Read the ', richPara);
+  const richLink = new FakeElement('a', { text: 'documentation' });
+  const richText2 = makeTextNode(' before continuing.', richPara);
+  richPara.appendChild(richText1);
+  richPara.appendChild(richLink);
+  richPara.appendChild(richText2);
+  document.body.appendChild(richPara);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive' });
+  await waitIdle(translator);
+
+  check('含链接的段落：链接内文本被替换', richLink.textContent === '译:documentation', richLink.textContent);
+  check('含链接的段落：链接元素本身仍在原位', richLink.parentNode === richPara && richPara.children.length === 1);
+  check('含链接的段落：未插入块级译文', document.querySelectorAll('[data-clt]').length === 0);
+
+  translator.restore();
+  check('含链接的段落恢复：三段文本都还原', richText1.nodeValue === 'Read the ' && richText2.nodeValue === ' before continuing.', [
+    richText1.nodeValue,
+    richText2.nodeValue
+  ]);
+  check('含链接的段落恢复：链接文本还原', richLink.textContent === 'documentation', richLink.textContent);
+
+  /* 7.18 已翻译/翻译中切换模式：restart 先恢复再重应用，不残留 */
+  resetPage();
+  const switchPara = new FakeElement('p', { text: 'Switch mode paragraph in English.' });
+  document.body.appendChild(switchPara);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
+  await waitIdle(translator);
+  check('切换前：双语模式下有插入节点', document.querySelectorAll('[data-clt]').length === 1);
+
+  // 翻译中：不带 restart 应返回 BUSY
+  state.delay = 40;
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive' });
+  const busyRes = await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive' });
+  check('翻译中重复启动（无 restart）仍返回 BUSY', !busyRes.ok && busyRes.error.code === 'E_BUSY', busyRes);
+
+  // 带 restart：允许切换
+  const switched = await translator.start({
+    source: 'en',
+    target: 'zh-Hans',
+    dynamic: false,
+    mode: 'immersive',
+    restart: true
+  });
+  state.delay = 0;
+  check('翻译中切换模式（restart）被接受', switched.ok === true, switched);
+  await waitIdle(translator);
+
+  const switchedSnap = translator.snapshot();
+  check('切换后模式为沉浸式', switchedSnap.mode === 'immersive', switchedSnap.mode);
+  check(
+    '切换后没有残留的双语节点',
+    document.querySelectorAll('[data-clt]').length === 0,
+    document.querySelectorAll('[data-clt]').length
+  );
+  check('切换后段落已被就地替换', switchPara.textContent === '译:Switch mode paragraph in English.', switchPara.textContent);
+
+  translator.restore();
+  check('切换后仍能完整恢复原文', switchPara.textContent === 'Switch mode paragraph in English.', switchPara.textContent);
+
   /* 7b. 空转防御：收集到单元却一段没处理 */
   const guard = new CLT.content.PageTranslator();
   guard.total = 23;

@@ -25,6 +25,7 @@
     note: $('env-note'),
     source: $('source-lang'),
     target: $('target-lang'),
+    defaultMode: $('default-mode'),
     dynamic: $('dynamic-content'),
     debug: $('debug'),
     saveState: $('save-state'),
@@ -230,6 +231,10 @@
     ui.target.value = settings.targetLang;
     if (!ui.target.value) ui.target.value = CLT.DEFAULT_SETTINGS.targetLang;
 
+    ui.defaultMode.value = CLT.isRenderMode(settings.defaultMode)
+      ? settings.defaultMode
+      : CLT.DEFAULT_SETTINGS.defaultMode;
+
     ui.dynamic.checked = !!settings.dynamicContent;
     ui.debug.checked = !!settings.debug;
     ui.cacheEnabled.checked = settings.cacheEnabled !== false;
@@ -245,6 +250,7 @@
     return {
       sourceLang: ui.source.value,
       targetLang: ui.target.value,
+      defaultMode: ui.defaultMode.value,
       dynamicContent: ui.dynamic.checked,
       cacheEnabled: ui.cacheEnabled.checked,
       cacheMaxEntries: Number(ui.cacheMax.value),

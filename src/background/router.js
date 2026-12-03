@@ -67,13 +67,18 @@
         );
         return;
       }
-      // 动态内容 / 缓存开关以 SW 读到的设置为准，内容脚本不碰 storage
+      // 动态内容 / 缓存 / 默认展示模式以 SW 读到的设置为准，内容脚本不碰 storage
       const settings = await CLT.bg.getSettings();
+      const requestedMode = message.payload?.mode;
       forwardPayload = {
         src,
         tgt,
         dynamic: settings.dynamicContent !== false,
-        cache: settings.cacheEnabled !== false
+        cache: settings.cacheEnabled !== false,
+        // Popup 传的是「当前页临时模式」；没传或非法就回落到设置里的默认模式
+        mode: CLT.isRenderMode(requestedMode) ? requestedMode : settings.defaultMode || 'bilingual',
+        // 已在翻译/已翻译的页面上切换模式时，允许内容脚本先恢复再按新模式重应用
+        restart: message.payload?.restart === true
       };
     }
 

@@ -13,6 +13,7 @@ const state = {
   saved: null,
   injected: false,
   injectFails: false,
+  forwarded: [],
   onMessage: [],
   onInstalled: [],
   onStartup: [],
@@ -47,6 +48,7 @@ const chrome = {
       if (!state.injected) {
         throw new Error('Could not establish connection. Receiving end does not exist.');
       }
+      if (msg.type !== 'cs.ping') state.forwarded.push(msg);
       if (msg.type === 'cs.ping') {
         return { v: 1, id: msg.id, ok: true, data: { alive: true } };
       }
@@ -154,6 +156,43 @@ function check(name, cond, extra) {
     EXTENSION_SENDER
   );
   check('非法目标语言被拒绝', !badLang.ok && badLang.error.code === 'E_BAD_REQUEST');
+
+  // 展示模式：合法值透传，非法值回落到设置默认，restart 标记同样透传
+  state.forwarded.length = 0;
+  await dispatch(
+    CLT.messages.createRequest('page.start', { tabId: 1, src: 'en', tgt: 'zh-Hans', mode: 'immersive' }),
+    EXTENSION_SENDER
+  );
+  check(
+    'page.start 透传展示模式',
+    state.forwarded[0] && state.forwarded[0].payload.mode === 'immersive',
+    state.forwarded[0] && state.forwarded[0].payload
+  );
+  check(
+    'page.start 默认 restart=false',
+    state.forwarded[0] && state.forwarded[0].payload.restart === false
+  );
+
+  state.forwarded.length = 0;
+  await dispatch(
+    CLT.messages.createRequest('page.start', {
+      tabId: 1,
+      src: 'en',
+      tgt: 'zh-Hans',
+      mode: 'bogus',
+      restart: true
+    }),
+    EXTENSION_SENDER
+  );
+  check(
+    '非法 mode 回落到设置默认模式',
+    state.forwarded[0] && state.forwarded[0].payload.mode === 'bilingual',
+    state.forwarded[0] && state.forwarded[0].payload
+  );
+  check(
+    'restart 标记透传给内容脚本',
+    state.forwarded[0] && state.forwarded[0].payload.restart === true
+  );
 
   const startFromCs = await dispatch(
     CLT.messages.createRequest('page.start', { tabId: 1, src: 'auto', tgt: 'zh-Hans' }),

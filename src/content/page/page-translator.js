@@ -54,6 +54,8 @@
   class PageTranslator {
     constructor() {
       this.status = STATUS.IDLE;
+      /** 'bilingual' | 'immersive'：阅读区是「插译文」还是「就地换掉原文」 */
+      this.mode = 'bilingual';
       this.pairInfo = { src: 'auto', tgt: 'zh-Hans' };
       this.enginePair = { source: 'auto', target: 'zh-Hans' };
       this.units = [];
@@ -77,6 +79,12 @@
       this.cacheEnabled = true;
 
       this.controller = null;
+      /**
+       * 运行代际：每次 start/restore/cancel 都 +1。
+       * 旧 run 恢复执行时发现代际不符就直接退出，绝不写 stats、绝不 finish ——
+       * 否则"切换模式"时会出现在旧 run 的 finish 把 status 置为 done、把新 run 顶掉的情况。
+       */
+      this.runToken = 0;
       this.observer = null;
       this.dynamicTimer = null;
       this.dynamicEnabled = true;
@@ -101,7 +109,8 @@
         progress: { done: this.processed, total: this.total, chars: this.totalChars },
         stats: { ...this.stats, elapsedMs: elapsed, truncated: this.truncated },
         error: this.error ? { code: this.error.code, message: this.error.message } : null,
-        note: this.note
+        note: this.note,
+        mode: this.mode
       };
     }
 
@@ -113,14 +122,21 @@
       const opts = options || {};
       const source = typeof opts.source === 'string' ? opts.source : 'auto';
       const target = typeof opts.target === 'string' ? opts.target : 'zh-Hans';
+      const mode = CLT.isRenderMode(opts.mode) ? opts.mode : 'bilingual';
 
       if (this.status === STATUS.RUNNING) {
-        return { ok: false, error: CLT.engineErrors.create(ERROR_CODES.BUSY).toJSON() };
+        if (!opts.restart) {
+          return { ok: false, error: CLT.engineErrors.create(ERROR_CODES.BUSY).toJSON() };
+        }
+        // 切换展示模式：先彻底恢复（原文与节点都回滚），再按新模式重来
+        this.restore();
+      } else if (this.status !== STATUS.IDLE) {
+        this.restore();
       }
-      if (this.status !== STATUS.IDLE) this.restore();
 
       this.pairInfo = { src: source, tgt: target };
       this.enginePair = { source, target };
+      this.mode = mode;
       this.dynamicEnabled = opts.dynamic !== false;
       this.cacheEnabled = opts.cache !== false;
       this.prefetched.clear();
@@ -134,7 +150,8 @@
 
       const collected = CLT.pageCollector.collect(document.body, {
         maxUnits: LIMITS.PAGE_MAX_UNITS,
-        maxChars: LIMITS.PAGE_MAX_CHARS
+        maxChars: LIMITS.PAGE_MAX_CHARS,
+        mode
       });
 
       this.units = collected.units;
@@ -194,13 +211,16 @@
       this.controller = new AbortController();
       this.status = STATUS.RUNNING;
       this.startedAt = Date.now();
-      this.runPromise = this.run();
+      this.runToken += 1;
+      this.runPromise = this.run(this.runToken);
 
       return { ok: true, data: this.snapshot() };
     }
 
     /** 中止当前任务（不清理已插入的译文） */
     cancel() {
+      // 作废代际：在途的 run 恢复后会自行退出，不会再写统计或 finish
+      this.runToken += 1;
       if (this.controller) {
         try {
           this.controller.abort();
@@ -365,28 +385,35 @@
       return resolved;
     }
 
-    async run() {
+    async run(token) {
+      const stale = () => token !== this.runToken;
+
       try {
         // 先批量预取：二次访问同一页面时几乎全部命中，等于跳过推理
         if (this.cacheEnabled) await this.prefetchCache(this.units);
+        if (stale()) return;
+
         const ordered = await this.orderByViewport();
+        if (stale()) return;
 
         for (let i = 0; i < ordered.length; i += 1) {
-          if (this.status !== STATUS.RUNNING) return;
+          if (stale() || this.status !== STATUS.RUNNING) return;
           if (!this.controller || this.controller.signal.aborted) return;
 
-          await this.translateUnit(ordered[i]);
+          await this.translateUnit(ordered[i], token);
+          if (stale()) return;
+
           this.processed = i + 1;
 
           if (this.processed % LIMITS.PAGE_YIELD_EVERY === 0) await yieldToMain();
         }
       } catch (err) {
-        if (err && err.code === ERROR_CODES.CANCELLED) return;
+        if (stale() || (err && err.code === ERROR_CODES.CANCELLED)) return;
         this.fail(err);
         return;
       }
 
-      if (this.status !== STATUS.RUNNING) return;
+      if (stale() || this.status !== STATUS.RUNNING) return;
       this.finish();
     }
 
@@ -484,7 +511,7 @@
       return true;
     }
 
-    async translateUnit(unit) {
+    async translateUnit(unit, token) {
       if (unit.mode === 'inplace') {
         if (!this.canReplaceInPlace(unit)) {
           this.stats.skipped += 1;
@@ -537,9 +564,9 @@
         return;
       }
 
-      // 恢复原文 / 页面卸载可能发生在 await 期间：此时绝不能再插入新节点，
+      // 恢复原文 / 页面卸载 / 切换模式可能发生在 await 期间：此时绝不能再插入新节点，
       // 否则"已恢复"的页面上会残留一个迟到的译文块。
-      if (!this.controller || this.controller.signal.aborted) {
+      if (token !== this.runToken || !this.controller || this.controller.signal.aborted) {
         throw CLT.engineErrors.create(ERROR_CODES.CANCELLED);
       }
 
@@ -746,7 +773,7 @@
       for (const unit of fresh) {
         if (!this.controller || this.controller.signal.aborted) return;
         try {
-          await this.translateUnit(unit);
+          await this.translateUnit(unit, this.runToken);
         } catch (err) {
           return;
         }

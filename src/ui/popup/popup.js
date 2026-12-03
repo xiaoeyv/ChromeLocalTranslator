@@ -28,7 +28,8 @@
     status: $('status'),
     version: $('version'),
     optionsLink: $('open-options'),
-    optionsBtn: $('btn-options')
+    optionsBtn: $('btn-options'),
+    modeButtons: Array.from(document.querySelectorAll('.mode-btn'))
   };
 
   const ctx = {
@@ -37,7 +38,9 @@
     settings: { ...CLT.DEFAULT_SETTINGS },
     busy: false,
     state: null,
-    polling: null
+    polling: null,
+    /** 当前页临时模式：默认跟随设置，切换只作用于本页，不写回 storage */
+    mode: CLT.DEFAULT_SETTINGS.defaultMode
   };
 
   const send = (type, payload) =>
@@ -116,8 +119,74 @@
     }
   }
 
+  function renderMode() {
+    for (const button of ui.modeButtons) {
+      const active = button.dataset.mode === ctx.mode;
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+  }
+
+  /**
+   * 切换当前页的展示模式
+   * 只影响本页：不写 storage，也不改 Options 里的默认值。
+   * 页面已翻译/正在翻译时，用 restart 让内容脚本先恢复再按新模式重应用（缓存命中，通常很快）。
+   */
+  async function setMode(mode) {
+    if (!CLT.isRenderMode(mode) || mode === ctx.mode) return;
+
+    const previous = ctx.mode;
+    ctx.mode = mode;
+    renderMode();
+
+    const state = ctx.state;
+    if (!state || state.status === 'idle') {
+      setStatus(`展示模式：${CLT.RENDER_MODE_LABELS[mode]}（下次翻译生效）`);
+      return;
+    }
+
+    if (!ctx.tabId || ctx.busy) {
+      ctx.mode = previous;
+      renderMode();
+      setStatus('正在准备中，请稍后再切换模式', 'danger');
+      return;
+    }
+
+    ctx.busy = true;
+    renderButtons();
+    setStatus(`正在切换为「${CLT.RENDER_MODE_LABELS[mode]}」…`);
+
+    const res = await send(MSG_TYPES.PAGE_START, {
+      tabId: ctx.tabId,
+      src: ctx.settings.sourceLang,
+      tgt: ctx.settings.targetLang,
+      mode,
+      restart: true
+    });
+
+    ctx.busy = false;
+
+    if (!res.ok) {
+      // 失败则回退 UI，避免"显示的"和"页面实际的"不一致
+      ctx.mode = previous;
+      renderMode();
+      renderButtons();
+      setStatus(res.error.message, 'danger');
+      return;
+    }
+
+    applyState(res.data.state);
+    if (res.data.state && res.data.state.status === 'running') startPolling();
+  }
+
   function applyState(state) {
     ctx.state = state || null;
+
+    // 页面实际使用的模式优先：重开 Popup 时控件要和页面一致
+    if (state && CLT.isRenderMode(state.mode) && state.mode !== ctx.mode) {
+      ctx.mode = state.mode;
+      renderMode();
+    }
+
     renderButtons();
     const text = describeState(state);
     if (text) setStatus(text, state && state.status === 'error' ? 'danger' : undefined);
@@ -200,6 +269,12 @@
     ui.source.textContent =
       ctx.settings.sourceLang === 'auto' ? '自动检测' : CLT.getLanguage(ctx.settings.sourceLang).label;
     ui.target.textContent = CLT.getLanguage(ctx.settings.targetLang).label;
+
+    // 临时模式默认跟随设置；若页面已经翻译过，后面的 syncPageState 会用页面实际模式覆盖
+    if (CLT.isRenderMode(ctx.settings.defaultMode)) {
+      ctx.mode = ctx.settings.defaultMode;
+    }
+    renderMode();
   }
 
   async function loadActiveTab() {
@@ -251,7 +326,8 @@
     const res = await send(MSG_TYPES.PAGE_START, {
       tabId: ctx.tabId,
       src: ctx.settings.sourceLang,
-      tgt: ctx.settings.targetLang
+      tgt: ctx.settings.targetLang,
+      mode: ctx.mode
     });
 
     ctx.busy = false;
@@ -299,10 +375,16 @@
     });
     ui.optionsLink.addEventListener('click', openOptions);
     ui.optionsBtn.addEventListener('click', openOptions);
+    for (const button of ui.modeButtons) {
+      button.addEventListener('click', () => {
+        setMode(button.dataset.mode);
+      });
+    }
     window.addEventListener('unload', stopPolling);
 
     probeEnvironment();
     renderButtons();
+    renderMode();
     await loadSettings();
     await loadActiveTab();
     await syncPageState();

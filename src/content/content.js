@@ -350,7 +350,9 @@
       source: src,
       target: tgt,
       dynamic: message.payload?.dynamic !== false,
-      cache: message.payload?.cache !== false
+      cache: message.payload?.cache !== false,
+      mode: message.payload?.mode,
+      restart: message.payload?.restart === true
     });
 
     if (!result.ok) {

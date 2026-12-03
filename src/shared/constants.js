@@ -88,6 +88,21 @@
     TRANSLATE_SELECTION: 'clt_translate_selection'
   });
 
+  /** 整页翻译的展示模式 */
+  CLT.RENDER_MODES = Object.freeze({
+    BILINGUAL: 'bilingual',
+    IMMERSIVE: 'immersive'
+  });
+
+  CLT.RENDER_MODE_LABELS = Object.freeze({
+    bilingual: '双语对照',
+    immersive: '沉浸式'
+  });
+
+  CLT.isRenderMode = function isRenderMode(value) {
+    return value === 'bilingual' || value === 'immersive';
+  };
+
   /** 所有硬上限集中在此，避免散落到各模块里 */
   CLT.LIMITS = Object.freeze({
     MAX_TEXT_CHARS: 8000,
@@ -155,6 +170,7 @@
     dynamicContent: true,
     cacheEnabled: true,
     cacheMaxEntries: 5000,
+    defaultMode: 'bilingual',
     debug: false
   });
 })();
