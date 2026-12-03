@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>CLT 整页翻译测试页</title>
+  <style>
+    body {
+      max-width: 720px;
+      margin: 40px auto 120px;
+      padding: 0 20px;
+      font: 16px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #1c1c1e;
+    }
+    h1 { font-size: 26px; }
+    h2 { margin-top: 36px; font-size: 18px; }
+    section { border-top: 1px solid #e5e5ea; padding-top: 8px; }
+    code { background: #f2f2f7; padding: 1px 4px; border-radius: 4px; font-size: 0.9em; }
+    pre { background: #1c1c1e; color: #f2f2f7; padding: 12px; border-radius: 8px; overflow: auto; }
+    table { border-collapse: collapse; width: 100%; }
+    td, th { border: 1px solid #d1d1d6; padding: 6px 10px; text-align: left; }
+    .btn { padding: 6px 12px; border-radius: 8px; border: 1px solid #d1d1d6; background: #fff; cursor: pointer; }
+    .note { color: #8e8e93; font-size: 13px; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #1c1c1e; color: #f2f2f7; }
+      section { border-top-color: #3a3a3c; }
+      code { background: #2c2c2e; }
+    }
+  </style>
+</head>
+<body>
+  <header style="display:flex;align-items:center;gap:16px;border-bottom:1px solid #e5e5ea;padding-bottom:12px;margin-bottom:20px;">
+    <strong>CLT Demo</strong>
+    <nav style="display:flex;gap:12px;">
+      <a href="#one">Pull requests</a>
+      <a href="#two">Issues</a>
+      <a href="#three">Marketplace</a>
+    </nav>
+    <button class="btn" type="button">Sign in</button>
+  </header>
+
+  <div class="note breadcrumb" style="display:flex;gap:6px;align-items:center;">
+    <a href="#home">Home</a><span>/</span><a href="#docs">Docs</a><span>/</span><span>Recipes</span>
+  </div>
+
+  <h1>Full page translation fixture</h1>
+  <p class="note">
+    用这个页面验证整页双语翻译：正常段落、标题、列表、表格、代码块、内联代码、
+    translate="no"、contenteditable、隐藏节点、SVG、超长段落、动态新增内容。
+    顶部导航/面包屑/按钮用于验证「控件区原地替换」——译文直接替换文案，顶栏必须仍是单行。
+  </p>
+
+  <section>
+    <h2>1. Plain paragraphs and inline elements</h2>
+    <p>
+      Chrome ships on-device translation models that run entirely inside the browser.
+      This paragraph exists to verify that a normal block is translated and that the
+      original text stays visible right above the translation.
+    </p>
+    <p>
+      This one contains <strong>bold</strong>, <em>italic</em>, a
+      <a href="https://example.com">link</a> and inline code such as
+      <code>chrome.runtime.onMessage</code>. The paragraph as a whole should still be
+      translated, and the original markup must stay untouched.
+    </p>
+  </section>
+
+  <section>
+    <h2>2. Lists</h2>
+    <ul>
+      <li>List items must receive the translation inside the item, never as a sibling.</li>
+      <li>A second item to check spacing and borders between consecutive items.</li>
+      <li>
+        An item with a nested list:
+        <ul>
+          <li>The nested item should be translated independently.</li>
+        </ul>
+      </li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>3. Table cells</h2>
+    <table>
+      <tr><th>API</th><th>Context</th></tr>
+      <tr><td>Translator</td><td>Window only, not available in workers.</td></tr>
+      <tr><td>LanguageDetector</td><td>Needs the detection model downloaded first.</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>4. Code must stay untouched</h2>
+    <p>Inline code inside a paragraph is fine, but block code must never be translated:</p>
+    <pre><code>const translator = await Translator.create({
+  sourceLanguage: 'en',
+  targetLanguage: 'zh'
+});
+// this comment must NOT be translated
+</code></pre>
+  </section>
+
+  <section>
+    <h2>5. Opt-out and hidden content</h2>
+    <p translate="no">This paragraph has translate="no" and must never be translated.</p>
+    <p class="notranslate">This paragraph has the notranslate class and must never be translated.</p>
+    <div contenteditable="true">Editable region — must be skipped.</div>
+    <p style="display:none">Hidden paragraph — must be skipped.</p>
+    <p aria-hidden="true">Aria hidden paragraph — must be skipped.</p>
+    <svg width="120" height="40"><text x="4" y="24">SVG text</text></svg>
+  </section>
+
+  <section>
+    <h2>6. Long paragraph (chunking)</h2>
+    <p id="long"></p>
+  </section>
+
+  <section>
+    <h2>7. Dynamic content</h2>
+    <p>Click the button to append a new paragraph, then check it gets translated automatically.</p>
+    <button class="btn" id="add">Add a paragraph</button>
+    <div id="sink"></div>
+  </section>
+
+  <script>
+    const sentence =
+      'On-device models keep the text inside the browser, which is the entire point of a local-first translator. ';
+    document.getElementById('long').textContent = sentence.repeat(22);
+
+    let count = 0;
+    document.getElementById('add').addEventListener('click', () => {
+      count += 1;
+      const p = document.createElement('p');
+      p.textContent = `Dynamically inserted paragraph number ${count}. It should be translated within a few hundred milliseconds.`;
+      document.getElementById('sink').appendChild(p);
+    });
+  </script>
+</body>
+</html>

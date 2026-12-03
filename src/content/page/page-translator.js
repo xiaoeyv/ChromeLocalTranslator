@@ -1,0 +1,644 @@
+/**
+ * 整页双语翻译调度器
+ *
+ * 三条不变量：
+ * 1. **原文只读**：只在原文块旁边/末尾插入新节点，从不修改、不替换、不删除原文；
+ *    因此"恢复原文"只是删除带标记的节点 + 清掉属性，不存在还原错位。
+ * 2. **可中断**：所有请求共享一个 AbortSignal，恢复原文 / 页面卸载 / 重新开始都会立即中止。
+ * 3. **有预算**：单元数、字符数、动态内容都有硬上限；超预算就停在 paused，而不是把标签页拖死。
+ *
+ * 调度策略上刻意选择「文档顺序 + 分批 yield」，而不是把全部单元一次性灌进队列：
+ * 引擎本身是串行的，一次性入队只会让内存暴涨、进度不可解释。
+ */
+(function () {
+  'use strict';
+
+  const CLT = globalThis.CLT;
+  const { ERROR_CODES, LIMITS } = CLT;
+
+  const STATUS = {
+    IDLE: 'idle',
+    RUNNING: 'running',
+    PAUSED: 'paused',
+    DONE: 'done',
+    ERROR: 'error'
+  };
+
+  /** 这些错误继续翻下一页没有意义，必须整体终止并提示用户 */
+  const FATAL_CODES = new Set([
+    ERROR_CODES.NEED_USER_GESTURE,
+    ERROR_CODES.UNSUPPORTED,
+    ERROR_CODES.INSECURE_CONTEXT,
+    ERROR_CODES.PAIR_UNAVAILABLE
+  ]);
+
+  function yieldToMain() {
+    return new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  }
+
+  function emptyStats() {
+    return {
+      translated: 0,
+      inplace: 0,
+      skipped: 0,
+      failed: 0,
+      cacheHits: 0,
+      dynamicUnits: 0,
+      truncated: false
+    };
+  }
+
+  class PageTranslator {
+    constructor() {
+      this.status = STATUS.IDLE;
+      this.pairInfo = { src: 'auto', tgt: 'zh-Hans' };
+      this.enginePair = { source: 'auto', target: 'zh-Hans' };
+      this.units = [];
+      this.total = 0;
+      this.totalChars = 0;
+      this.processed = 0;
+      this.stats = emptyStats();
+      this.error = null;
+      this.note = null;
+      this.truncated = false;
+
+      this.memo = new Map();
+      /** 原地替换的快照：Map<Text, {original, applied}>，restore 时逐条还原 */
+      this.replacedTexts = new Map();
+      /** 来自 IndexedDB 的命中（text -> translation），启动时批量预取 */
+      this.prefetched = new Map();
+      /** 待落库的 {text, translation}，攒够一批再写 */
+      this.pendingWrites = [];
+      this.cacheEnabled = true;
+
+      this.controller = null;
+      this.observer = null;
+      this.dynamicTimer = null;
+      this.dynamicEnabled = true;
+
+      this.startedAt = 0;
+      this.finishedAt = 0;
+      this.runPromise = null;
+    }
+
+    /* ---------- 对外 ---------- */
+
+    getPair() {
+      return { ...this.pairInfo };
+    }
+
+    snapshot() {
+      const elapsed = this.startedAt ? (this.finishedAt || Date.now()) - this.startedAt : 0;
+      return {
+        status: this.status,
+        phase: 4,
+        pair: { ...this.pairInfo },
+        progress: { done: this.processed, total: this.total, chars: this.totalChars },
+        stats: { ...this.stats, elapsedMs: elapsed, truncated: this.truncated },
+        error: this.error ? { code: this.error.code, message: this.error.message } : null,
+        note: this.note
+      };
+    }
+
+    /**
+     * 启动整页翻译：收集 + 语言判定是同步完成的，真正的翻译在后台跑，
+     * 因此这里会很快返回首份快照（进度由 PAGE_STATE 轮询）。
+     */
+    async start(options) {
+      const opts = options || {};
+      const source = typeof opts.source === 'string' ? opts.source : 'auto';
+      const target = typeof opts.target === 'string' ? opts.target : 'zh-Hans';
+
+      if (this.status === STATUS.RUNNING) {
+        return { ok: false, error: CLT.engineErrors.create(ERROR_CODES.BUSY).toJSON() };
+      }
+      if (this.status !== STATUS.IDLE) this.restore();
+
+      this.pairInfo = { src: source, tgt: target };
+      this.enginePair = { source, target };
+      this.dynamicEnabled = opts.dynamic !== false;
+      this.cacheEnabled = opts.cache !== false;
+      this.prefetched.clear();
+      this.pendingWrites.length = 0;
+      this.error = null;
+      this.note = null;
+      this.stats = emptyStats();
+      this.processed = 0;
+      this.finishedAt = 0;
+
+      const collected = CLT.pageCollector.collect(document.body, {
+        maxUnits: LIMITS.PAGE_MAX_UNITS,
+        maxChars: LIMITS.PAGE_MAX_CHARS
+      });
+
+      this.units = collected.units;
+      this.total = collected.units.length;
+      this.totalChars = collected.chars;
+      this.truncated = collected.truncated;
+      this.stats.truncated = collected.truncated;
+
+      console.info(
+        `[CLT] 收集完成：${this.total} 段 / ${this.totalChars} 字符${this.truncated ? '（已达预算上限）' : ''}`
+      );
+
+      if (this.total === 0) {
+        this.status = STATUS.DONE;
+        this.note = 'no-units';
+        this.finishedAt = Date.now();
+        return { ok: true, data: this.snapshot() };
+      }
+
+      let resolvedSource = source;
+      if (source === 'auto') {
+        const detection = await CLT.detector.resolveSource(this.sampleText());
+        if (!detection.ok) {
+          this.status = STATUS.ERROR;
+          this.error = detection.error;
+          return { ok: false, error: detection.error };
+        }
+        resolvedSource = detection.data.lang;
+      }
+
+      // 两套命名各司其职：pairInfo 是 UI 契约（PageState.pair = {src,tgt}），
+      // enginePair 是引擎入参（{source,target}）。混用会让引擎拿到 undefined 目标语言。
+      this.pairInfo = { src: resolvedSource, tgt: target };
+      this.enginePair = { source: resolvedSource, target };
+
+      if (CLT.lang.isSameLanguage(resolvedSource, target)) {
+        this.status = STATUS.DONE;
+        this.note = 'same-language';
+        this.finishedAt = Date.now();
+        return { ok: true, data: this.snapshot() };
+      }
+
+      CLT.pageStyles.inject();
+
+      this.controller = new AbortController();
+      this.status = STATUS.RUNNING;
+      this.startedAt = Date.now();
+      this.runPromise = this.run();
+
+      return { ok: true, data: this.snapshot() };
+    }
+
+    /** 中止当前任务（不清理已插入的译文） */
+    cancel() {
+      if (this.controller) {
+        try {
+          this.controller.abort();
+        } catch (err) {
+          // 忽略
+        }
+        this.controller = null;
+      }
+      this.disconnectObserver();
+      if (this.status === STATUS.RUNNING) this.status = STATUS.IDLE;
+    }
+
+    /** 恢复原文：还原原地替换的文本 → 删插入节点 → 清标记 → 去样式 → 断开监听 */
+    restore() {
+      this.cancel();
+
+      // 1) 先还原被原地替换的文本节点
+      let restoredText = 0;
+      for (const [node, record] of this.replacedTexts) {
+        try {
+          if (!node || !node.isConnected) continue; // 框架重渲染后节点已失效，跳过即可
+          if (node.nodeValue !== record.applied) continue; // 页面自己改过，不覆盖
+          node.nodeValue = record.original;
+          restoredText += 1;
+        } catch (err) {
+          // 单个节点失败不影响整体恢复
+        }
+      }
+      this.replacedTexts.clear();
+
+      // 2) 再删除双语插入节点
+      let removed = 0;
+      document.querySelectorAll('[data-clt="tr"]').forEach((node) => {
+        node.remove();
+        removed += 1;
+      });
+      document.querySelectorAll('[data-clt-state]').forEach((element) => {
+        element.removeAttribute('data-clt-state');
+      });
+      CLT.pageStyles.remove();
+      removed += restoredText;
+
+      this.units = [];
+      this.prefetched.clear();
+      this.pendingWrites.length = 0;
+      this.total = 0;
+      this.totalChars = 0;
+      this.processed = 0;
+      this.stats = emptyStats();
+      this.truncated = false;
+      this.error = null;
+      this.note = null;
+      this.status = STATUS.IDLE;
+      this.startedAt = 0;
+      this.finishedAt = 0;
+      this.runPromise = null;
+
+      return removed;
+    }
+
+    /* ---------- 内部：主循环 ---------- */
+
+    sampleText() {
+      const parts = [];
+      let chars = 0;
+      for (const unit of this.units) {
+        if (chars >= 500) break;
+        parts.push(unit.text);
+        chars += unit.text.length;
+      }
+      return parts.join(' ').slice(0, 600);
+    }
+
+    async run() {
+      try {
+        // 先批量预取：二次访问同一页面时几乎全部命中，等于跳过推理
+        if (this.cacheEnabled) await this.prefetchCache(this.units);
+        const ordered = await this.orderByViewport();
+
+        for (let i = 0; i < ordered.length; i += 1) {
+          if (this.status !== STATUS.RUNNING) return;
+          if (!this.controller || this.controller.signal.aborted) return;
+
+          await this.translateUnit(ordered[i]);
+          this.processed = i + 1;
+
+          if (this.processed % LIMITS.PAGE_YIELD_EVERY === 0) await yieldToMain();
+        }
+      } catch (err) {
+        if (err && err.code === ERROR_CODES.CANCELLED) return;
+        this.fail(err);
+        return;
+      }
+
+      if (this.status !== STATUS.RUNNING) return;
+      this.finish();
+    }
+
+    finish() {
+      const accounted =
+        this.stats.translated + this.stats.cacheHits + this.stats.skipped + this.stats.failed;
+
+      // 防御：收集到了单元却一段都没处理，说明流程在某处空转，绝不能报"完成"
+      if (this.total > 0 && this.processed === 0) {
+        this.status = STATUS.ERROR;
+        this.error = CLT.engineErrors.create(
+          ERROR_CODES.INTERNAL,
+          { total: this.total, accounted },
+          '翻译流程未启动（未处理任何段落）'
+        );
+        this.finishedAt = Date.now();
+        console.warn('[CLT] 整页翻译异常：收集到', this.total, '段但未处理任何段落');
+        return;
+      }
+
+      if (accounted < this.processed) {
+        console.warn(
+          '[CLT] 段落统计不一致：processed =',
+          this.processed,
+          'accounted =',
+          accounted,
+          this.stats
+        );
+      }
+
+      this.status = this.truncated ? STATUS.PAUSED : STATUS.DONE;
+      this.note = this.truncated ? 'budget-exceeded' : null;
+      this.finishedAt = Date.now();
+      this.flushWrites();
+      if (this.dynamicEnabled) this.startObserver();
+
+      console.info(
+        `[CLT] 整页翻译结束：推理 ${this.stats.translated} 段（原地替换 ${this.stats.inplace} 处）· 缓存 ${this.stats.cacheHits} 段 · 跳过 ${this.stats.skipped} 段 · 失败 ${this.stats.failed} 段`
+      );
+    }
+
+    fail(err) {
+      const normalized = CLT.engineErrors.isEngineError(err)
+        ? err
+        : CLT.engineErrors.toEngineError(err, 'translate');
+      this.status = STATUS.ERROR;
+      this.error = normalized;
+      this.finishedAt = Date.now();
+    }
+
+    /** 可视区优先：先翻当前屏幕上/附近的内容，其余按文档顺序补齐 */
+    async orderByViewport() {
+      if (this.units.length < 8 || typeof IntersectionObserver === 'undefined') {
+        return this.units.slice();
+      }
+
+      const visible = new Set();
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) visible.add(entry.target);
+          }
+        },
+        { rootMargin: '250px 0px' }
+      );
+
+      for (const unit of this.units) {
+        if (unit.el && unit.el.isConnected) observer.observe(unit.el);
+      }
+
+      await new Promise((resolve) => {
+        setTimeout(resolve, 80);
+      });
+      observer.disconnect();
+
+      if (visible.size === 0) return this.units.slice();
+
+      const first = [];
+      const rest = [];
+      for (const unit of this.units) {
+        (visible.has(unit.el) ? first : rest).push(unit);
+      }
+      return first.concat(rest);
+    }
+
+    /* ---------- 内部：单元级 ---------- */
+
+    /** 原地替换的前置检查：节点还活着、且没被我们替换过 */
+    canReplaceInPlace(unit) {
+      const node = unit.node;
+      if (!node || node.nodeType !== 3) return false;
+      if (!node.isConnected) return false;
+      if (!node.parentElement) return false;
+      if (this.replacedTexts.has(node)) return false;
+      return true;
+    }
+
+    async translateUnit(unit) {
+      if (unit.mode === 'inplace') {
+        if (!this.canReplaceInPlace(unit)) {
+          this.stats.skipped += 1;
+          return;
+        }
+      } else {
+        const element = unit.el;
+        if (!element || !element.isConnected) {
+          this.stats.skipped += 1;
+          return;
+        }
+        if (element.hasAttribute('data-clt-state')) {
+          this.stats.skipped += 1;
+          return;
+        }
+      }
+
+      const key = `${this.pairInfo.tgt}|${unit.text}`;
+      if (this.memo.has(key)) {
+        this.applyTranslation(unit, this.memo.get(key));
+        this.stats.cacheHits += 1;
+        return;
+      }
+
+      // 跨会话缓存命中：直接复用译文，不进队列
+      const persisted = this.cacheEnabled ? this.prefetched.get(unit.text) : undefined;
+      if (persisted) {
+        this.prefetched.delete(unit.text);
+        this.remember(key, persisted);
+        this.applyTranslation(unit, persisted);
+        this.stats.cacheHits += 1;
+        return;
+      }
+
+      let output;
+      try {
+        output = await this.translateText(unit.text);
+      } catch (err) {
+        const code = err && err.code;
+        if (FATAL_CODES.has(code) || code === ERROR_CODES.CANCELLED) throw err;
+        this.stats.failed += 1;
+        return;
+      }
+
+      // 恢复原文 / 页面卸载可能发生在 await 期间：此时绝不能再插入新节点，
+      // 否则"已恢复"的页面上会残留一个迟到的译文块。
+      if (!this.controller || this.controller.signal.aborted) {
+        throw CLT.engineErrors.create(ERROR_CODES.CANCELLED);
+      }
+
+      if (!output) {
+        this.stats.failed += 1;
+        return;
+      }
+
+      this.remember(key, output);
+      this.applyTranslation(unit, output);
+      this.stats.translated += 1;
+      if (unit.mode === 'inplace') this.stats.inplace += 1;
+      await this.queueWrite(unit.text, output);
+    }
+
+    /* ---------- 内部：缓存 ---------- */
+
+    async prefetchCache(units) {
+      const texts = [];
+      for (const unit of units) {
+        if (unit && unit.text) texts.push(unit.text);
+      }
+      if (!texts.length) return;
+
+      const result = await CLT.cacheClient.getMany(
+        this.enginePair.source,
+        this.enginePair.target,
+        texts
+      );
+      if (!result.ok) return;
+
+      const hitCount = Object.keys(result.hits).length;
+      for (const text of Object.keys(result.hits)) {
+        this.prefetched.set(text, result.hits[text]);
+      }
+      if (hitCount) console.info(`[CLT] 缓存命中 ${hitCount}/${texts.length} 段，跳过推理`);
+    }
+
+    async queueWrite(text, translation) {
+      if (!this.cacheEnabled || !text || !translation) return;
+      this.pendingWrites.push({ text, translation });
+      if (this.pendingWrites.length >= 10) await this.flushWrites();
+    }
+
+    async flushWrites() {
+      if (!this.pendingWrites.length) return;
+      const entries = this.pendingWrites.splice(0, this.pendingWrites.length);
+      try {
+        await CLT.cacheClient.putMany(this.enginePair.source, this.enginePair.target, entries);
+      } catch (err) {
+        // 缓存写入失败不影响翻译结果，静默丢弃这一批
+      }
+    }
+
+    /** 超长段落按句子切分后串行翻译，再拼回去 */
+    async translateText(text) {
+      const chunks = CLT.domRules.splitForTranslation(text, LIMITS.PAGE_CHUNK_CHARS);
+      const parts = [];
+
+      for (const chunk of chunks) {
+        const result = await CLT.engine.translate(chunk, this.enginePair, {
+          signal: this.controller ? this.controller.signal : undefined
+        });
+        if (!result.ok) {
+          throw CLT.engineErrors.create(result.error.code, result.error.detail, result.error.message);
+        }
+        parts.push(result.data.text);
+      }
+
+      return parts.join(' ').trim();
+    }
+
+    remember(key, value) {
+      this.memo.set(key, value);
+      while (this.memo.size > LIMITS.PAGE_MEMO_LIMIT) {
+        const oldest = this.memo.keys().next().value;
+        this.memo.delete(oldest);
+      }
+    }
+
+    applyTranslation(unit, translation) {
+      if (unit.mode === 'inplace') {
+        this.applyInPlace(unit, translation);
+        return;
+      }
+
+      const element = unit.el;
+      if (!element || !element.isConnected) {
+        this.stats.skipped += 1;
+        return;
+      }
+
+      const node = document.createElement('span');
+      node.className = 'clt-tr';
+      node.setAttribute('data-clt', 'tr');
+      node.setAttribute('data-clt-for', unit.id);
+      const langTag = CLT.lang.toApiCode(this.pairInfo.tgt);
+      if (langTag) node.setAttribute('lang', langTag);
+      // 只写文本，永不使用 innerHTML：模型输出必须视为不可信内容
+      node.textContent = translation;
+
+      if (unit.mode === 'inside') {
+        node.setAttribute('data-clt-mode', 'inside');
+        element.appendChild(node);
+      } else {
+        const next = element.nextElementSibling;
+        if (next && next.getAttribute('data-clt-for') === unit.id) return;
+        const parent = element.parentNode;
+        if (!parent) {
+          this.stats.skipped += 1;
+          return;
+        }
+        parent.insertBefore(node, element.nextSibling);
+      }
+
+      element.setAttribute('data-clt-state', 'done');
+    }
+
+    /**
+     * 原地替换：只写文本节点，绝不动外层元素
+     * 替换前把 {original, applied} 存进 Map —— 既防重复替换，也供 restore 精确还原。
+     */
+    applyInPlace(unit, translation) {
+      const node = unit.node;
+
+      if (!node || !node.isConnected) {
+        this.stats.skipped += 1;
+        return;
+      }
+      if (this.replacedTexts.has(node)) return;
+
+      const original = typeof node.nodeValue === 'string' ? node.nodeValue : '';
+      if (!translation || original === translation) return;
+
+      this.replacedTexts.set(node, { original, applied: translation });
+      node.nodeValue = translation;
+    }
+
+    /* ---------- 内部：动态内容 ---------- */
+
+    startObserver() {
+      if (!this.dynamicEnabled || typeof MutationObserver === 'undefined' || !document.body) return;
+      if (this.observer) return;
+
+      this.observer = new MutationObserver((records) => {
+        this.onMutations(records);
+      });
+      this.observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    disconnectObserver() {
+      if (this.observer) {
+        this.observer.disconnect();
+        this.observer = null;
+      }
+      if (this.dynamicTimer) {
+        clearTimeout(this.dynamicTimer);
+        this.dynamicTimer = null;
+      }
+    }
+
+    onMutations(records) {
+      let relevant = 0;
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          // 我们自己插入的节点会触发 mutation，必须排除，否则会自激
+          if (node.hasAttribute('data-clt') || node.hasAttribute('data-clt-state')) continue;
+          relevant += 1;
+        }
+      }
+      if (!relevant) return;
+
+      if (this.dynamicTimer) clearTimeout(this.dynamicTimer);
+      this.dynamicTimer = setTimeout(() => {
+        this.dynamicTimer = null;
+        this.translateDynamic();
+      }, 400);
+    }
+
+    async translateDynamic() {
+      if (this.status !== STATUS.DONE && this.status !== STATUS.PAUSED) return;
+      const remaining = LIMITS.PAGE_DYNAMIC_MAX_UNITS - this.stats.dynamicUnits;
+      if (remaining <= 0) return;
+
+      if (!this.controller || this.controller.signal.aborted) {
+        this.controller = new AbortController();
+      }
+
+      const collected = CLT.pageCollector.collect(document.body, {
+        maxUnits: remaining,
+        maxChars: 20000
+      });
+      const fresh = collected.units.filter((unit) => !unit.el.hasAttribute('data-clt-state'));
+      if (!fresh.length) return;
+
+      if (this.cacheEnabled) await this.prefetchCache(fresh);
+
+      for (const unit of fresh) {
+        if (!this.controller || this.controller.signal.aborted) return;
+        try {
+          await this.translateUnit(unit);
+        } catch (err) {
+          return;
+        }
+        this.stats.dynamicUnits += 1;
+        this.total += 1;
+        this.processed += 1;
+        await yieldToMain();
+      }
+    }
+  }
+
+  CLT.content = CLT.content || {};
+  CLT.content.PageTranslator = PageTranslator;
+  CLT.content.PAGE_STATUS = STATUS;
+})();

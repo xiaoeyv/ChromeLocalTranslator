@@ -1,0 +1,16 @@
+# 发布产物（ZIP 走 GitHub Release 附件，不进仓库）
+dist/
+
+# 依赖与构建缓存（本项目零依赖，留作兜底）
+node_modules/
+*.log
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# 本地验证产物
+tools/_tmp/

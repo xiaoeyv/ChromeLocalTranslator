@@ -1,0 +1,626 @@
+/**
+ * 整页翻译器端到端冒烟测试（自带极简 DOM 桩）
+ * 运行：node tools/smoke-page-translator.cjs
+ *
+ * 覆盖：块级收集 / 兄弟与内部插入 / 代码块跳过 / 记忆命中 / 恢复原文 /
+ *      致命错误中止 / 非致命错误继续 / 取消后不再插入。
+ * 注意：这是"逻辑级"验证，真实排版与滚动仍需用 tools/test-page.html 手测。
+ */
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(__dirname, '..');
+
+/* ---------------- 极简 DOM 桩 ---------------- */
+
+/** 文本节点：真实 DOM 里也有 parentElement，桩必须一致，否则原地替换的前置检查会误判 */
+function makeTextNode(value, parent) {
+  return {
+    nodeType: 3,
+    nodeValue: String(value),
+    parentNode: parent || null,
+    isConnected: true,
+    get parentElement() {
+      return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null;
+    }
+  };
+}
+
+class FakeElement {
+  constructor(tag, options) {
+    const opts = options || {};
+    this.nodeType = 1;
+    this.tagName = String(tag).toUpperCase();
+    this.childNodes = [];
+    this.attributes = new Map();
+    this.parentNode = null;
+    this.isConnected = true;
+    this.isContentEditable = false;
+    this.hidden = false;
+    this.className = opts.className || '';
+    this.classList = { contains: (name) => this.className.split(/\s+/).filter(Boolean).includes(name) };
+    // 真实 DOM 里文本是文本节点，不是属性：否则 textOfBlock 这类按 childNodes 遍历的实现测不到
+    if (opts.text) this.childNodes.push(makeTextNode(opts.text, this));
+  }
+
+  /** 断开时把子树标记为失效，模拟框架整棵重渲染 */
+  markDisconnected() {
+    this.isConnected = false;
+    for (const kid of this.childNodes) {
+      kid.isConnected = false;
+      if (typeof kid.markDisconnected === 'function') kid.markDisconnected();
+    }
+  }
+
+  get children() {
+    return this.childNodes.filter((node) => node.nodeType === 1);
+  }
+
+  get parentElement() {
+    return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null;
+  }
+
+  get textContent() {
+    return this.childNodes
+      .map((node) => (node.nodeType === 3 ? node.nodeValue : node.textContent))
+      .join('');
+  }
+
+  set textContent(value) {
+    this.childNodes = [makeTextNode(value, this)];
+  }
+
+  appendChild(child) {
+    child.parentNode = this;
+    this.childNodes.push(child);
+    return child;
+  }
+
+  insertBefore(node, reference) {
+    const index = reference ? this.childNodes.indexOf(reference) : -1;
+    node.parentNode = this;
+    if (index === -1) this.childNodes.push(node);
+    else this.childNodes.splice(index, 0, node);
+    return node;
+  }
+
+  remove() {
+    if (!this.parentNode) return;
+    const index = this.parentNode.childNodes.indexOf(this);
+    if (index >= 0) this.parentNode.childNodes.splice(index, 1);
+    this.parentNode = null;
+    this.markDisconnected();
+  }
+
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const index = this.parentNode.childNodes.indexOf(this);
+    return this.parentNode.childNodes[index + 1] || null;
+  }
+
+  get previousSibling() {
+    if (!this.parentNode) return null;
+    const index = this.parentNode.childNodes.indexOf(this);
+    return index > 0 ? this.parentNode.childNodes[index - 1] : null;
+  }
+
+  get nextElementSibling() {
+    let node = this.nextSibling;
+    while (node && node.nodeType !== 1) node = node.nextSibling;
+    return node || null;
+  }
+
+  get lastElementChild() {
+    const kids = this.children;
+    return kids.length ? kids[kids.length - 1] : null;
+  }
+
+  hasAttribute(name) {
+    return this.attributes.has(name);
+  }
+
+  getAttribute(name) {
+    return this.attributes.has(name) ? this.attributes.get(name) : null;
+  }
+
+  setAttribute(name, value) {
+    this.attributes.set(name, String(value));
+  }
+
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
+
+  getClientRects() {
+    return [{ width: 100, height: 20 }];
+  }
+
+  /** 只支持"逗号分隔的标签名"选择器 */
+  querySelector(selector) {
+    const tags = new Set(selector.split(',').map((part) => part.trim().toUpperCase()));
+    const walk = (node) => {
+      for (const kid of node.children) {
+        if (tags.has(kid.tagName)) return kid;
+        const found = walk(kid);
+        if (found) return found;
+      }
+      return null;
+    };
+    return walk(this);
+  }
+
+  find(predicate, out) {
+    for (const kid of this.children) {
+      if (predicate(kid)) out.push(kid);
+      kid.find(predicate, out);
+    }
+    return out;
+  }
+}
+
+class FakeDocument {
+  constructor() {
+    this.documentElement = new FakeElement('html');
+    this.head = new FakeElement('head');
+    this.body = new FakeElement('body');
+    this.documentElement.appendChild(this.head);
+    this.documentElement.appendChild(this.body);
+    this.readyState = 'complete';
+  }
+
+  createElement(tag) {
+    return new FakeElement(tag);
+  }
+
+  getElementById(id) {
+    return this.body.find((node) => node.getAttribute('id') === id, [])[0] || null;
+  }
+
+  /** 只支持 [attr="value"] 与 [attr] 两种形式 */
+  querySelectorAll(selector) {
+    const match = selector.match(/^\[([\w-]+)(?:="([^"]*)")?\]$/);
+    if (!match) return [];
+    const [, name, value] = match;
+    return this.body.find((node) => {
+      if (!node.hasAttribute(name)) return false;
+      return value === undefined ? true : node.getAttribute(name) === value;
+    }, []);
+  }
+}
+
+/* ---------------- 沙箱 ---------------- */
+
+const state = {
+  createCalls: 0,
+  translateCalls: 0,
+  texts: [],
+  pairs: [],
+  failOn: null,
+  failCode: null,
+  delay: 0
+};
+
+const document = new FakeDocument();
+
+const sandbox = {
+  console,
+  Object,
+  Number,
+  Math,
+  String,
+  JSON,
+  Array,
+  Set,
+  RegExp,
+  Promise,
+  setTimeout,
+  clearTimeout,
+  document,
+  navigator: {},
+  isSecureContext: true,
+  AbortController,
+  Error,
+  // 布局探测桩：只有显式设置 __display 的元素才被当作 flex/grid
+  getComputedStyle: (element) => ({
+    display: (element && element.__display) || 'block',
+    flexDirection: (element && element.__flexDirection) || 'row',
+    gridTemplateColumns: (element && element.__columns) || 'none'
+  })
+};
+sandbox.globalThis = sandbox;
+sandbox.window = sandbox;
+sandbox.self = sandbox;
+sandbox.Translator = { availability: async () => 'available', create: async () => ({}) };
+sandbox.LanguageDetector = { availability: async () => 'available', create: async () => ({}) };
+vm.createContext(sandbox);
+
+for (const file of [
+  'src/shared/constants.js',
+  'src/content/engine/lang.js',
+  'src/content/engine/errors.js',
+  'src/content/engine/queue.js',
+  'src/content/engine/detector.js',
+  'src/content/engine/engine.js',
+  'src/content/page/dom-rules.js',
+  'src/content/page/styles.js',
+  'src/content/page/collector.js',
+  'src/content/page/page-translator.js'
+]) {
+  vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), sandbox, { filename: file });
+}
+
+const CLT = sandbox.CLT;
+
+// 引擎打桩：绕开真实模型，只验证调度与 DOM 行为
+CLT.engine = {
+  isSupported: () => true,
+  capabilities: () => ({ translator: true, detector: true, secureContext: true }),
+  async availability() {
+    return { ok: true, data: { status: 'available', identity: false, ready: true } };
+  },
+  async prepare() {
+    return { ok: true, data: { status: 'available' } };
+  },
+  async translate(text, pair) {
+    state.translateCalls += 1;
+    state.texts.push(text);
+    state.pairs.push(pair);
+    if (state.delay) await new Promise((resolve) => setTimeout(resolve, state.delay));
+    if (state.failOn === text) {
+      const err = CLT.engineErrors.create(state.failCode, null);
+      return { ok: false, error: err.toJSON() };
+    }
+    return { ok: true, data: { text: `译:${text}`, identity: false } };
+  },
+  async dispose() {
+    return { ok: true, data: { released: 0 } };
+  },
+  stats: () => ({})
+};
+
+CLT.detector = {
+  async resolveSource() {
+    return { ok: true, data: { lang: 'en', confidence: 0.9, strategy: 'detected' } };
+  },
+  async dispose() {
+    return true;
+  }
+};
+
+// 缓存客户端打桩：记录写入、可预置命中
+const cacheStub = { hits: {}, puts: [], gets: 0 };
+
+CLT.cacheClient = {
+  async getMany(src, tgt, texts) {
+    cacheStub.gets += 1;
+    const hits = {};
+    for (const text of texts) {
+      if (Object.prototype.hasOwnProperty.call(cacheStub.hits, text)) hits[text] = cacheStub.hits[text];
+    }
+    return { ok: true, hits };
+  },
+  async putMany(src, tgt, entries) {
+    cacheStub.puts.push(...entries);
+    return { ok: true, stored: entries.length };
+  }
+};
+
+/* ---------------- 测试工具 ---------------- */
+
+const results = [];
+
+function check(name, cond, actual) {
+  results.push({ name, pass: !!cond, actual });
+}
+
+function resetPage() {
+  document.body.childNodes = [];
+  state.translateCalls = 0;
+  state.texts = [];
+  state.pairs = [];
+  state.failOn = null;
+  state.failCode = null;
+  state.delay = 0;
+  cacheStub.hits = {};
+  cacheStub.puts = [];
+  cacheStub.gets = 0;
+}
+
+function makePage() {
+  const p1 = new FakeElement('p', { text: 'First paragraph about local translation.' });
+  const p2 = new FakeElement('p', { text: 'Second paragraph about privacy.' });
+  const ul = new FakeElement('ul');
+  const li = new FakeElement('li', { text: 'List item to translate.' });
+  const dup = new FakeElement('p', { text: 'First paragraph about local translation.' });
+  const pre = new FakeElement('pre');
+  const code = new FakeElement('code', { text: 'const hidden = true;' });
+  pre.appendChild(code);
+  ul.appendChild(li);
+  document.body.appendChild(p1);
+  document.body.appendChild(p2);
+  document.body.appendChild(ul);
+  document.body.appendChild(dup);
+  document.body.appendChild(pre);
+  return { p1, p2, li, dup, pre, code };
+}
+
+async function waitIdle(translator, timeoutMs) {
+  const deadline = Date.now() + (timeoutMs || 3000);
+  while (Date.now() < deadline) {
+    const status = translator.snapshot().status;
+    if (status !== 'running') return status;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return translator.snapshot().status;
+}
+
+function spans() {
+  return document.querySelectorAll('[data-clt="tr"]');
+}
+
+/* ---------------- 用例 ---------------- */
+
+(async () => {
+  /* 1. 正常整页 */
+  resetPage();
+  const page = makePage();
+  let translator = new CLT.content.PageTranslator();
+  let started = await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  check('start 立即返回首份快照', started.ok && started.data.progress.total === 4, started.data && started.data.progress);
+
+  let status = await waitIdle(translator);
+  let snap = translator.snapshot();
+  check('跑完进入 done', status === 'done', status);
+  check('跳过 pre/code，收集到 4 个单元', snap.progress.total === 4, snap.progress);
+  check('3 段翻译 + 1 段记忆命中', snap.stats.translated === 3 && snap.stats.cacheHits === 1, snap.stats);
+  check('引擎调用次数 = 3（重复文本不重复请求）', state.translateCalls === 3, state.translateCalls);
+  check(
+    '传给引擎的语言对键名是 {source,target}（回归：曾误传 {src,tgt} 导致"不支持的目标语言"）',
+    state.pairs[0] && state.pairs[0].source === 'en' && state.pairs[0].target === 'zh-Hans',
+    state.pairs[0]
+  );
+  check('插入 4 个译文节点', spans().length === 4, spans().length);
+
+  const p1Span = page.p1.nextElementSibling;
+  check('段落用兄弟节点插入', !!p1Span && p1Span.getAttribute('data-clt') === 'tr');
+  check('兄弟节点紧跟在原文之后', !!p1Span && p1Span.previousSibling === page.p1);
+  check('列表项插到内部', page.li.lastElementChild && page.li.lastElementChild.getAttribute('data-clt') === 'tr');
+  check('pre/code 内没有任何译文', page.pre.find((n) => n.hasAttribute('data-clt'), []).length === 0);
+  check('原文文本未被修改', page.p1.textContent === 'First paragraph about local translation.', page.p1.textContent);
+  check('原文块被打上状态标记', page.p1.getAttribute('data-clt-state') === 'done');
+  check('译文只含文本（无 innerHTML 痕迹）', p1Span && p1Span.textContent.startsWith('译:'));
+  check('译文带 lang 属性', p1Span && p1Span.getAttribute('lang') === 'zh');
+
+  check('翻译结果已写回缓存（3 条，命中记忆的不重复写）', cacheStub.puts.length === 3, cacheStub.puts.length);
+
+  /* 2. 恢复原文 */
+  const removed = translator.restore();
+  check('restore 返回移除数量', removed === 4, removed);
+  check('译文节点全部移除', spans().length === 0, spans().length);
+  check('原文状态标记被清空', document.querySelectorAll('[data-clt-state]').length === 0);
+  check('restore 后回到 idle', translator.snapshot().status === 'idle');
+  check('样式节点被移除', document.getElementById('clt-page-style') === null);
+
+  /* 3. 致命错误：立刻中止并保留错误码 */
+  resetPage();
+  makePage();
+  state.failOn = 'Second paragraph about privacy.';
+  state.failCode = 'E_NEED_USER_GESTURE';
+  translator = new CLT.content.PageTranslator();
+  started = await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  status = await waitIdle(translator);
+  snap = translator.snapshot();
+  check('缺模型时整体进入 error', status === 'error', status);
+  check('错误码被保留', snap.error && snap.error.code === 'E_NEED_USER_GESTURE', snap.error);
+  check('致命错误后不再继续翻译', state.translateCalls === 2, state.translateCalls);
+
+  /* 4. 非致命错误：跳过该段继续 */
+  resetPage();
+  makePage();
+  state.failOn = 'Second paragraph about privacy.';
+  state.failCode = 'E_TRANSLATE_FAILED';
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  status = await waitIdle(translator);
+  snap = translator.snapshot();
+  check('单段失败不影响整体 done', status === 'done', status);
+  check('失败被计入 stats.failed', snap.stats.failed === 1, snap.stats);
+  check('其余段落仍然翻译', snap.stats.translated === 2, snap.stats);
+  check('失败段不插入节点', spans().length === 3, spans().length);
+
+  /* 4.5 跨会话缓存命中：不调用模型 */
+  resetPage();
+  makePage();
+  cacheStub.hits['Second paragraph about privacy.'] = '（缓存）第二段关于隐私。';
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  status = await waitIdle(translator);
+  snap = translator.snapshot();
+  check('缓存命中时整体仍然 done', status === 'done', status);
+  check('命中项计入 cacheHits', snap.stats.cacheHits === 2, snap.stats);
+  check('命中项没有调用模型', state.translateCalls === 2, state.translateCalls);
+  check(
+    '插入的是缓存里的译文',
+    document.querySelectorAll('[data-clt="tr"]').some((n) => n.textContent === '（缓存）第二段关于隐私。')
+  );
+
+  /* 5. 取消：迟到的结果不能插入 */
+  resetPage();
+  makePage();
+  state.delay = 60;
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  translator.cancel();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  check('cancel 后状态回到 idle', translator.snapshot().status === 'idle', translator.snapshot().status);
+  check('cancel 后没有迟到的译文被插入', spans().length === 0, spans().length);
+
+  /* 6. 二次翻译：全部命中页内记忆（真机症状：0 段 / 0.1s） */
+  resetPage();
+  makePage();
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  const firstRun = translator.snapshot();
+  translator.restore();
+  const callsAfterFirst = state.translateCalls;
+
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  const secondRun = translator.snapshot();
+
+  check('首次翻译走推理', firstRun.stats.translated === 3, firstRun.stats);
+  check(
+    '二次翻译仍处理全部段落（不是空转）',
+    secondRun.progress.done === 4 && secondRun.progress.total === 4,
+    secondRun.progress
+  );
+  check('二次翻译不再调用模型', state.translateCalls === callsAfterFirst, state.translateCalls);
+  check(
+    '二次翻译计入"缓存命中"而非"推理"（这正是 0 段文案的来源）',
+    secondRun.stats.translated === 0 && secondRun.stats.cacheHits === 4,
+    secondRun.stats
+  );
+  check('二次翻译仍然插入了 4 段译文', spans().length === 4, spans().length);
+
+  /* 7. 横向 flex 行：译文必须插到卡片内部，不能新增 flex item */
+  resetPage();
+  const flexRow = new FakeElement('div');
+  flexRow.__display = 'flex';
+  const flexCard = new FakeElement('div', { text: 'Card body text that should stay inside the card.' });
+  flexRow.appendChild(flexCard);
+  document.body.appendChild(flexRow);
+
+  // 自身是 flex row 的容器（按钮组/工具栏）不应被当作翻译单元
+  const toolbar = new FakeElement('div');
+  toolbar.__display = 'flex';
+  toolbar.appendChild(new FakeElement('a', { text: 'Sign in here' }));
+  document.body.appendChild(toolbar);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  const flexSnap = translator.snapshot();
+
+  check('flex 行里的卡片被翻译', flexSnap.stats.translated === 1, flexSnap.stats);
+  check(
+    '译文插在卡片内部（不新增 flex item）',
+    !!flexCard.lastElementChild && flexCard.lastElementChild.getAttribute('data-clt') === 'tr'
+  );
+  check('父级 flex 行仍然只有一个子项', flexRow.children.length === 1, flexRow.children.length);
+  check(
+    '自身是 flex row 的容器不作为单元',
+    toolbar.find((node) => node.hasAttribute('data-clt'), []).length === 0
+  );
+
+  /* 7.5 控件区原地替换 + 快照恢复 */
+  resetPage();
+  const nav = new FakeElement('nav');
+  const navLink = new FakeElement('a', { text: 'Pull requests' });
+  nav.appendChild(navLink);
+  const navLink2 = new FakeElement('a', { text: 'Issues' });
+  nav.appendChild(navLink2);
+  const signIn = new FakeElement('button', { text: 'Sign in' });
+  const body = new FakeElement('p', { text: 'Issue description body text for reading.' });
+  document.body.appendChild(nav);
+  document.body.appendChild(signIn);
+  document.body.appendChild(body);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  const inplaceSnap = translator.snapshot();
+
+  check('导航链接文本被原地替换', navLink.textContent === '译:Pull requests', navLink.textContent);
+  check('第二个链接同样替换', navLink2.textContent === '译:Issues', navLink2.textContent);
+  check('按钮文本被原地替换', signIn.textContent === '译:Sign in', signIn.textContent);
+  check(
+    '控件区内没有任何插入节点',
+    nav.find((node) => node.hasAttribute('data-clt'), []).length === 0
+  );
+  check('控件元素自身仍然存在', nav.tagName === 'NAV' && signIn.tagName === 'BUTTON');
+  check(
+    '正文段落仍走双语插入',
+    !!body.nextElementSibling && body.nextElementSibling.getAttribute('data-clt') === 'tr'
+  );
+  check('统计里区分原地替换数量', inplaceSnap.stats.inplace === 3, inplaceSnap.stats);
+  check('推理总数包含原地替换', inplaceSnap.stats.translated === 4, inplaceSnap.stats);
+
+  const restoredCount = translator.restore();
+  check('restore 还原链接原文', navLink.textContent === 'Pull requests', navLink.textContent);
+  check('restore 还原按钮原文', signIn.textContent === 'Sign in', signIn.textContent);
+  check('restore 同时移除双语节点', document.querySelectorAll('[data-clt="tr"]').length === 0);
+  check('restore 返回的数量包含原地还原', restoredCount === 4, restoredCount);
+
+  /* 7.6 框架重渲染：被替换的节点已失效，restore 不能抛错也不能写坏数据 */
+  resetPage();
+  const nav3 = new FakeElement('nav');
+  const doomedLink = new FakeElement('a', { text: 'Will be removed' });
+  nav3.appendChild(doomedLink);
+  document.body.appendChild(nav3);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  check('失效测试前已完成替换', doomedLink.textContent === '译:Will be removed', doomedLink.textContent);
+
+  doomedLink.remove(); // 模拟框架把整棵子树换掉
+
+  let threw = false;
+  try {
+    translator.restore();
+  } catch (err) {
+    threw = true;
+  }
+  check('节点失效后 restore 不抛错', threw === false);
+  check('节点失效后状态仍回到 idle', translator.snapshot().status === 'idle');
+
+  /* 7.7 内联 <style>/<script> 不得进入译文（Google 首页那类结构） */
+  resetPage();
+  const styledCard = new FakeElement('div');
+  styledCard.appendChild(new FakeElement('style', { text: '.a{color:red;font-weight:700}' }));
+  styledCard.appendChild(new FakeElement('script', { text: '{"props":{"color":"red"}}' }));
+  styledCard.appendChild(new FakeElement('span', { text: 'Inline critical CSS should not leak.' }));
+  document.body.appendChild(styledCard);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  const leakSnap = translator.snapshot();
+  const trNodes = document.querySelectorAll('[data-clt="tr"]');
+
+  check('含 style/script 的块仍然只产生 1 条译文', leakSnap.stats.translated === 1, leakSnap.stats);
+  check('译文节点数正确', trNodes.length === 1, trNodes.length);
+  check(
+    '译文里没有 CSS 属性名/值',
+    trNodes.length === 1 && !/color|font-weight|props/.test(trNodes[0].textContent),
+    trNodes.map((node) => node.textContent)
+  );
+  check(
+    '送进模型的原文不含 CSS/JSON',
+    state.texts.every((text) => !/color:red|font-weight|props/.test(text)),
+    state.texts
+  );
+
+  /* 7b. 空转防御：收集到单元却一段没处理 */
+  const guard = new CLT.content.PageTranslator();
+  guard.total = 23;
+  guard.processed = 0;
+  guard.finish();
+  check('零处理必须报错而不是报"完成"', guard.snapshot().status === 'error', guard.snapshot().status);
+  check(
+    '防御错误带明确错误码',
+    guard.snapshot().error && guard.snapshot().error.code === 'E_INTERNAL',
+    guard.snapshot().error
+  );
+
+  let failed = 0;
+  for (const item of results) {
+    if (!item.pass) failed += 1;
+    console.log(`${item.pass ? 'PASS' : 'FAIL'}  ${item.name}${item.pass ? '' : `  -> ${JSON.stringify(item.actual)}`}`);
+  }
+  console.log(failed === 0 ? `\nALL_PASS (${results.length})` : `\n${failed} FAILED`);
+  process.exitCode = failed === 0 ? 0 : 1;
+})();

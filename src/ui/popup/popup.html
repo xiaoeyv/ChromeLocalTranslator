@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>ChromeLocalTranslator</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span class="brand-name">ChromeLocal</span>
+      <span class="pill">local</span>
+    </div>
+    <button class="icon-btn" id="btn-options" type="button" title="设置" aria-label="打开设置">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+        <g stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none">
+          <path d="M2 5h6M11 5h3M2 11h3M8 11h6" />
+          <circle cx="9.5" cy="5" r="1.6" />
+          <circle cx="6.5" cy="11" r="1.6" />
+        </g>
+      </svg>
+    </button>
+  </header>
+
+  <section class="card">
+    <div class="row">
+      <span class="label">本地翻译引擎</span>
+      <span class="badge" id="engine-badge">检测中</span>
+    </div>
+    <p class="hint" id="engine-hint">正在读取当前浏览器环境…</p>
+  </section>
+
+  <section class="card">
+    <div class="pair">
+      <span class="pair-lang" id="source-lang">自动检测</span>
+      <span class="pair-arrow" aria-hidden="true">→</span>
+      <span class="pair-lang" id="target-lang">简体中文</span>
+    </div>
+    <button class="btn btn-primary" id="btn-translate" type="button">翻译当前页面</button>
+    <button class="btn btn-secondary" id="btn-restore" type="button" disabled>恢复原文</button>
+  </section>
+
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+
+  <footer class="footer">
+    <a href="#" id="open-options">偏好设置与模型管理</a>
+    <span class="version" id="version"></span>
+  </footer>
+
+  <script src="../../shared/constants.js"></script>
+  <script src="../../shared/messages.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

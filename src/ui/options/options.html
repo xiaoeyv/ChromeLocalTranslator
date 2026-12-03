@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChromeLocalTranslator · 设置</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <main class="page">
+    <header class="page-head">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>ChromeLocalTranslator</h1>
+      </div>
+      <span class="version" id="version"></span>
+    </header>
+
+    <p class="lede">
+      本地优先的浏览器内置 AI 翻译。文本不会离开设备；首次使用某个语言对时，Chrome 需要联网下载语言模型。
+    </p>
+
+    <section class="card">
+      <h2>环境检测</h2>
+      <dl class="kv">
+        <div class="kv-row">
+          <dt>Translator API</dt>
+          <dd id="env-translator">检测中…</dd>
+        </div>
+        <div class="kv-row">
+          <dt>Language Detector API</dt>
+          <dd id="env-detector">检测中…</dd>
+        </div>
+        <div class="kv-row">
+          <dt>安全上下文</dt>
+          <dd id="env-secure">检测中…</dd>
+        </div>
+        <div class="kv-row">
+          <dt>浏览器</dt>
+          <dd id="env-browser">检测中…</dd>
+        </div>
+      </dl>
+      <p class="note" id="env-note"></p>
+    </section>
+
+    <section class="card">
+      <h2>语言模型</h2>
+      <p class="note note-top">
+        模型由浏览器下载并保存在本机。<strong>下载必须由本页的点击触发</strong>（用户激活要求）；
+        下载完成后，网页内的划词翻译即可离线运行。
+      </p>
+
+      <div class="model-row">
+        <div class="model-info">
+          <span class="model-title">语言检测模型</span>
+          <span class="badge" id="detector-status">检测中</span>
+        </div>
+        <button class="btn" id="btn-detector" type="button" disabled>检查</button>
+      </div>
+      <p class="note" id="detector-note">用于「自动检测」源语言。</p>
+
+      <hr class="divider" />
+
+      <div class="pair-picker">
+        <select id="model-source" aria-label="模型源语言"></select>
+        <span class="pair-arrow" aria-hidden="true">→</span>
+        <select id="model-target" aria-label="模型目标语言"></select>
+      </div>
+
+      <div class="model-row">
+        <div class="model-info">
+          <span class="model-title">翻译模型</span>
+          <span class="badge" id="pair-status">检测中</span>
+        </div>
+        <button class="btn btn-primary" id="btn-pair" type="button" disabled>检查</button>
+      </div>
+
+      <div class="progress" id="pair-progress" hidden>
+        <div class="progress-bar" id="pair-progress-bar"></div>
+      </div>
+      <p class="note" id="pair-note"></p>
+    </section>
+
+    <section class="card">
+      <h2>翻译缓存</h2>
+      <div class="model-row">
+        <div class="model-info">
+          <span class="model-title">本地缓存</span>
+          <span class="badge" id="cache-status">统计中</span>
+        </div>
+        <button class="btn" id="btn-clear-cache" type="button">清空缓存</button>
+      </div>
+      <p class="note" id="cache-note">缓存只保存在本机，用于跳过重复翻译。</p>
+
+      <div class="field field-inline">
+        <div>
+          <label for="cache-enabled">启用缓存</label>
+          <p class="note">命中缓存时直接复用译文，不调用模型，也不产生新的推理开销。</p>
+        </div>
+        <input type="checkbox" id="cache-enabled" />
+      </div>
+
+      <div class="field">
+        <label for="cache-max">条目上限</label>
+        <select id="cache-max"></select>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>翻译偏好</h2>
+
+      <div class="field">
+        <label for="source-lang">源语言</label>
+        <select id="source-lang"></select>
+      </div>
+
+      <div class="field">
+        <label for="target-lang">目标语言</label>
+        <select id="target-lang"></select>
+      </div>
+
+      <div class="field field-inline">
+        <div>
+          <label for="dynamic-content">处理动态新增内容</label>
+          <p class="note">开启后会监听页面变化并翻译新增段落，受数量预算限制（Phase 4 生效）。</p>
+        </div>
+        <input type="checkbox" id="dynamic-content" />
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>高级</h2>
+      <div class="field field-inline">
+        <div>
+          <label for="debug">调试模式</label>
+          <p class="note">在界面中显示原始错误详情。日志只留在本地控制台，不做任何上传。</p>
+        </div>
+        <input type="checkbox" id="debug" />
+      </div>
+      <div class="engine-stats" id="engine-stats"></div>
+    </section>
+
+    <footer class="page-foot">
+      <span class="save-state" id="save-state" role="status" aria-live="polite"></span>
+      <span class="phase-tag">Phase 2 · 引擎</span>
+    </footer>
+  </main>
+
+  <script src="../../shared/constants.js"></script>
+  <script src="../../shared/messages.js"></script>
+  <script src="../../content/engine/lang.js"></script>
+  <script src="../../content/engine/errors.js"></script>
+  <script src="../../content/engine/queue.js"></script>
+  <script src="../../content/engine/detector.js"></script>
+  <script src="../../content/engine/engine.js"></script>
+  <script src="../../content/cache-client.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

@@ -1,0 +1,161 @@
+/**
+ * 翻译单元收集（DOM 遍历）
+ *
+ * 两种单元，分流处理：
+ *
+ * 1. `block` / `inside` —— 阅读区（段落、标题、列表项、单元格）
+ *    以块级元素为单位整段送翻，译文作为**新节点**插入，原文一字不改。
+ *    好处是保留链接与强调语境，且恢复原文只是删除节点。
+ *
+ * 2. `inplace` —— 控件区（导航、菜单、按钮、面包屑、短标签）
+ *    以**文本节点**为单位，译文直接写回 `node.nodeValue`。
+ *    这些位置几乎都是横向排布且带事件监听，插入块级节点必然挤乱布局；
+ *    替换文本节点既不动 `<a>`/`<button>`/图标，也不影响事件绑定。
+ *
+ * 遍历规则（保守优先）：
+ * - 命中硬跳过（script/style/pre/code/隐藏/translate=no/tooltip…）→ 整棵子树丢弃；
+ * - 命中控件区 → 走 inplace 收集，不再下钻块级判断；
+ * - 块级且内部无块级后代 → 一个 block 单元；短标签含链接/按钮则退化为 inplace；
+ * - 否则递归子元素（div / section / table 这类容器会被穿透）。
+ */
+(function () {
+  'use strict';
+
+  const CLT = globalThis.CLT;
+  const rules = CLT.domRules;
+  const { LIMITS } = CLT;
+
+  let seq = 0;
+
+  function nextId() {
+    seq += 1;
+    return `u${seq}`;
+  }
+
+  /** 是否是一个可翻译的纯文本块（会强制布局，只对块级候选调用） */
+  function isTextBlock(element) {
+    if (!rules.isBlockLevel(element.tagName)) return false;
+    if (element.querySelector(rules.BLOCK_DESC_SELECTOR)) return false;
+    if (element.getClientRects().length === 0) return false;
+    // 自身是横向 flex/grid（按钮组、工具栏、键值对）：插兄弟多一列、插内部再折行，都不安全
+    if (rules.isHorizontalContainer(element)) return false;
+
+    const text = rules.normalizeText(rules.textOfBlock(element), { preserveNewlines: true });
+    if (!text) return false;
+    if (rules.classifyText(text, { minChars: 2 }) !== null) return false;
+
+    return true;
+  }
+
+  function makeBlockUnit(element, text) {
+    return {
+      id: nextId(),
+      mode: rules.insertModeFor(element),
+      el: element,
+      text,
+      chars: text.length
+    };
+  }
+
+  function makeInPlaceUnit(node, text) {
+    return {
+      id: nextId(),
+      mode: 'inplace',
+      node,
+      el: node.parentElement || null,
+      text,
+      chars: text.length
+    };
+  }
+
+  /**
+   * 在控件子树内收集文本节点（原地替换模式）
+   * 用 childNodes 递归而不是 TreeWalker：真实 DOM 与测试桩都支持索引访问。
+   */
+  function collectInPlace(root, push) {
+    const walk = (element) => {
+      const children = element.childNodes || [];
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i];
+
+        if (child.nodeType === 3) {
+          const raw = child.nodeValue || '';
+          const text = rules.normalizeText(raw);
+          // classifyText 会顺手过滤纯符号（图标占位）、纯数字、URL 这类"无有效字母"文本
+          if (!text) continue;
+          if (rules.classifyText(text, { minChars: 2 }) !== null) continue;
+          push(makeInPlaceUnit(child, text));
+          continue;
+        }
+
+        if (child.nodeType !== 1) continue;
+        if (rules.shouldSkipElement(child)) continue;
+        walk(child);
+      }
+    };
+
+    walk(root);
+  }
+
+  /**
+   * @param {Element} root 从该元素开始（包含自身）
+   * @param {{maxUnits?:number, maxChars?:number}} [options]
+   * @returns {{units:Array, chars:number, truncated:boolean}}
+   */
+  function collect(root, options) {
+    const opts = options || {};
+    const maxUnits = Number.isInteger(opts.maxUnits) ? opts.maxUnits : LIMITS.PAGE_MAX_UNITS;
+    const maxChars = Number.isInteger(opts.maxChars) ? opts.maxChars : LIMITS.PAGE_MAX_CHARS;
+
+    const units = [];
+    let chars = 0;
+    let truncated = false;
+
+    const push = (unit) => {
+      if (truncated) return;
+      if (chars + unit.chars > maxChars) {
+        truncated = true;
+        return;
+      }
+      units.push(unit);
+      chars += unit.chars;
+      if (units.length >= maxUnits) truncated = true;
+    };
+
+    const visit = (element) => {
+      if (!element || element.nodeType !== 1) return;
+      if (truncated) return;
+      // 自身 + 祖先链双重校验：任何从子树开始收集的入口都不会漏进 style/script/code
+      if (rules.hasBlockedAncestor(element)) return;
+      if (rules.shouldSkipElement(element)) return;
+
+      // 控件/导航优先：整体进入原地替换模式，不再做块级判断
+      if (rules.isControlRegion(element)) {
+        collectInPlace(element, push);
+        return;
+      }
+
+      if (isTextBlock(element)) {
+        const text = rules.normalizeText(rules.textOfBlock(element), { preserveNewlines: true });
+        if (rules.isShortLabelRegion(element, text)) {
+          collectInPlace(element, push);
+          return;
+        }
+        push(makeBlockUnit(element, text));
+        return;
+      }
+
+      const children = element.children;
+      for (let i = 0; i < children.length; i += 1) {
+        if (truncated) return;
+        visit(children[i]);
+      }
+    };
+
+    if (root) visit(root);
+
+    return { units, chars, truncated };
+  }
+
+  CLT.pageCollector = Object.freeze({ collect, isTextBlock });
+})();
