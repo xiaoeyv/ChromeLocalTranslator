@@ -99,14 +99,28 @@
     [ERROR_CODES.CANCELLED]: '已取消'
   };
 
-  function errorTag(code) {
+  function errorTag(error) {
+    const code = error && error.code ? error.code : error;
+    const reason = error && error.detail ? error.detail.reason : null;
+    if (code === ERROR_CODES.PAIR_UNAVAILABLE && reason === 'unreliable-source') return '源语言未定';
     return ERROR_TAG[code] || '未完成';
   }
 
-  /** 只有「模型未下载」值得给一个动作按钮，其余情况给按钮只会制造噪音 */
-  function actionFor(code) {
-    if (code !== ERROR_CODES.NEED_USER_GESTURE) return null;
-    return { label: '打开设置', onClick: requestOpenOptions };
+  /**
+   * 只有「去设置页能解决」的错误才给动作按钮，其余情况给按钮只会制造噪音
+   * - 模型未下载 → 打开设置去下载
+   * - 源语言判不出 → 打开设置手动指定源语言
+   */
+  function actionFor(error) {
+    const code = error && error.code;
+    if (code === ERROR_CODES.NEED_USER_GESTURE) {
+      return { label: '打开设置', onClick: requestOpenOptions };
+    }
+    const reason = error && error.detail ? error.detail.reason : null;
+    if (code === ERROR_CODES.PAIR_UNAVAILABLE && reason === 'unreliable-source') {
+      return { label: '手动指定源语言', onClick: requestOpenOptions };
+    }
+    return null;
   }
 
   function requestOpenOptions() {
@@ -221,7 +235,11 @@
 
     let resolvedSource = source;
     if (source === 'auto') {
-      const detection = await CLT.detector.resolveSource(text, { signal: controller.signal });
+      // 带上 target：文本本来就是目标语言时，resolveSource 直接返回目标语言、不碰检测模型
+      const detection = await CLT.detector.resolveSource(text, {
+        signal: controller.signal,
+        target
+      });
       if (token !== selectionCtx.token) {
         ok(sendResponse, message.id, { status: 'selection-superseded' });
         return;
@@ -230,8 +248,8 @@
         card.renderError({
           source: text,
           message: detection.error.message,
-          meta: `${pairLabel(source, target)} · ${errorTag(detection.error.code)}`,
-          action: actionFor(detection.error.code)
+          meta: `${pairLabel(source, target)} · ${errorTag(detection.error)}`,
+          action: actionFor(detection.error)
         });
         ok(sendResponse, message.id, {
           status: 'selection-error',
@@ -307,8 +325,8 @@
     card.renderError({
       source: text,
       message: result.error.message,
-      meta: `${pairLabel(resolvedSource, target)} · ${errorTag(result.error.code)}`,
-      action: actionFor(result.error.code)
+      meta: `${pairLabel(resolvedSource, target)} · ${errorTag(result.error)}`,
+      action: actionFor(result.error)
     });
     ok(sendResponse, message.id, {
       status: 'selection-error',

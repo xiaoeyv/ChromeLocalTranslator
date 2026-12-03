@@ -10,15 +10,15 @@
 
 ```bash
 node tools/audit.cjs                  # 发布前审计：权限/隐私/危险 API/资源完整性
-node tools/smoke-engine.cjs           # 50 项
+node tools/smoke-engine.cjs           # 56 项
 node tools/smoke-sw.cjs               # 19 项
 node tools/smoke-card.cjs             # 13 项
-node tools/smoke-page.cjs             # 97 项
+node tools/smoke-page.cjs             # 107 项
 node tools/smoke-page-translator.cjs  # 75 项
 node tools/smoke-cache.cjs            # 23 项
 ```
 
-合计 **277 项**自动化断言（不含审计的 12 项静态检查）。
+合计 **293 项**自动化断言（不含审计的 12 项静态检查）。
 
 | 脚本 | 覆盖的关键行为 |
 |---|---|
@@ -98,6 +98,9 @@ node tools/smoke-cache.cjs            # 23 项
 | E23 | 页面 `Permissions-Policy: translator=()` | 归一化为环境不支持，页面不白屏 | `[manual]` |
 | E24 | SPA 路由切换后翻译 | 视为新页面重新收集，状态正确 | `[manual]` |
 | E25 | 同一页面重复翻译 3 次 | 每次先恢复再重译，无叠加、无泄漏 | `[manual]` |
+| E26 | 源语言判不出 | 选中极短拉丁文本（如 `café`）划词 | 卡片提示「无法可靠识别源语言」，并给「手动指定源语言」按钮跳设置 | `[auto]`+`[manual]` |
+| E27 | 非 ASCII 但文字可判 | 选中中日韩/泰/阿拉伯等文本，源语言 auto | 不报错：按文字种类判定并正常翻译 | `[auto]`+`[manual]` |
+| E28 | 文本已是目标语言 | 目标 zh，选中中文 | 不调用模型，原文原样展示，文案「原文已是目标语言」 | `[auto]`+`[manual]` |
 
 ---
 

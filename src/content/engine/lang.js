@@ -129,6 +129,60 @@
     return CLT.LANGUAGES.map((item) => item.code);
   }
 
+  /* ---------- 按文字种类判语言（检测置信度不足时的确定性兜底） ---------- */
+
+  const HAN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
+  const KANA = /[\u3040-\u30ff\u31f0-\u31ff]/;
+  const HANGUL = /[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/;
+
+  /**
+   * 只在单一语言中使用的文字
+   * 故意不含 Cyrillic（ru / uk / bg 无法靠字符区分）与拉丁（en/fr/de/es 更不可能）
+   */
+  const UNIQUE_SCRIPTS = [
+    { pattern: /[\u0370-\u03ff]/g, lang: 'el' },
+    { pattern: /[\u0590-\u05ff]/g, lang: 'he' },
+    { pattern: /[\u0600-\u06ff]/g, lang: 'ar' },
+    { pattern: /[\u0e00-\u0e7f]/g, lang: 'th' },
+    { pattern: /[\u0900-\u097f]/g, lang: 'hi' },
+    { pattern: /[\u0980-\u09ff]/g, lang: 'bn' },
+    { pattern: /[\u0b80-\u0bff]/g, lang: 'ta' },
+    { pattern: /[\u0c00-\u0c7f]/g, lang: 'te' },
+    { pattern: /[\u0c80-\u0cff]/g, lang: 'kn' }
+  ];
+
+  const SCRIPT_MIN_RATIO = 0.4;
+
+  /**
+   * 按文字种类推断语言（返回 API 标签，判不出时返回 null）
+   *
+   * 依据是"文字本身就是语言证据"：假名几乎只出现在日文，谚文只用于韩文，
+   * 希腊/希伯来/阿拉伯/泰/天城文各自唯一。汉字除外——日文也会用汉字，
+   * 所以先看假名，有假名一律判 ja；纯汉字才判 zh。
+   *
+   * 这是确定性规则，不是"猜"：判不出就返回 null，交给上层继续降级。
+   */
+  function scriptLanguage(text) {
+    const value = typeof text === 'string' ? text : '';
+    if (!value.trim()) return null;
+
+    if (KANA.test(value)) return 'ja';
+    if (HANGUL.test(value)) return 'ko';
+
+    const visible = value.replace(/\s+/g, '');
+    if (!visible) return null;
+
+    const han = (visible.match(HAN) || []).length;
+    if (han / visible.length >= SCRIPT_MIN_RATIO) return 'zh';
+
+    for (const item of UNIQUE_SCRIPTS) {
+      const hits = (visible.match(item.pattern) || []).length;
+      if (hits / visible.length >= SCRIPT_MIN_RATIO) return item.lang;
+    }
+
+    return null;
+  }
+
   CLT.lang = Object.freeze({
     API_LANGS,
     toApiCode,
@@ -138,6 +192,7 @@
     looksLikeTarget,
     pairKey,
     label,
-    selectableCodes
+    selectableCodes,
+    scriptLanguage
   });
 })();

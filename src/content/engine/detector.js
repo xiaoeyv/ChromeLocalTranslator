@@ -137,14 +137,40 @@
     }
   }
 
+  /** 文本短于这个长度时，模型给出的低置信度没有参考价值 */
+  const WEAK_MIN_CHARS = 20;
+
   /**
-   * 把「自动检测源语言」收敛成一个可用的源语言。
-   * 策略（按顺序）：可靠检测 → ASCII 兜底判 en → 报错，绝不瞎猜非 ASCII 文本。
+   * 把「自动检测源语言」收敛成一个可用的源语言
+   *
+   * 阶梯（前面的优先，越往后越保守）：
+   * 1. 文本本身已是目标语言 → 直接返回目标语言，调用方会跳过翻译（也省掉一次检测）
+   * 2. 高置信度检测结果
+   * 3. 纯 ASCII → en
+   * 4. 文字种类可唯一判定（假名/谚文/汉字/希腊/希伯来/阿拉伯/泰/天城文…）→ 按文字判
+   * 5. 文本足够长时采信模型首选（短文本的置信度没有意义）
+   * 6. 仍无法判定 → 报错并引导手动指定源语言
+   *
+   * 第 4、5 步是为了不把"其实能判"的情况判死：短文本置信度天然低，
+   * 但"这是中文/日文/韩文"本身就有文字学证据，不必依赖模型分数。
    */
   async function resolveSource(text, options) {
     const opts = options || {};
-    const detection = await detect(text, opts);
+    const value = typeof text === 'string' ? text : '';
 
+    // 1) 已经是目标语言：不检测、不翻译
+    if (opts.target && CLT.lang.looksLikeTarget(value, opts.target)) {
+      return toResult({
+        lang: CLT.lang.toUiCode(opts.target),
+        confidence: 1,
+        strategy: 'target',
+        sameLanguage: true
+      });
+    }
+
+    const detection = await detect(value, opts);
+
+    // 2) 可靠检测
     if (detection.ok && detection.data.reliable) {
       return toResult({
         lang: detection.data.lang,
@@ -153,19 +179,47 @@
       });
     }
 
+    // 3) 纯 ASCII
     const ascii = /^[\x09\x0a\x0d\x20-\x7e]+$/;
-    if (typeof text === 'string' && ascii.test(text.trim())) {
+    if (ascii.test(value.trim())) {
       return toResult({ lang: 'en', confidence: 0, strategy: 'ascii-fallback' });
     }
 
+    // 4) 文字种类可判（不依赖检测模型）
+    const scripted = CLT.lang.scriptLanguage(value);
+    if (scripted) {
+      return toResult({ lang: CLT.lang.toUiCode(scripted), confidence: 0, strategy: 'script' });
+    }
+
+    // 5) 文本够长时采信模型首选
+    // 注意：detect() 在置信度不足时会把 lang 归一成 'und'，真正的首选语言在 candidates[0]，
+    // 所以这里从候选里取，而不是看 lang。
+    if (detection.ok) {
+      const top = (detection.data.candidates || [])[0] || null;
+      const weakLang =
+        (top && top.lang && top.lang !== 'und' ? top.lang : null) ||
+        (detection.data.lang && detection.data.lang !== 'und' ? detection.data.lang : null);
+
+      const chars = value.replace(/\s+/g, '').length;
+      if (weakLang && chars >= WEAK_MIN_CHARS) {
+        return toResult({
+          lang: weakLang,
+          confidence: top ? top.confidence : detection.data.confidence,
+          strategy: 'detected-weak'
+        });
+      }
+    }
+
+    // 检测本身失败（模型未下载等）优先于"判不出"
     if (!detection.ok) {
       return { ok: false, error: detection.error };
     }
 
+    // 6) 真的判不出：例如很短的拉丁字母文本（"café" 之类），只能让用户指定
     return failure(
       errs.create(
         ERROR_CODES.PAIR_UNAVAILABLE,
-        { confidence: detection.data.confidence },
+        { confidence: detection.data.confidence, reason: 'unreliable-source' },
         '无法可靠识别源语言，请在设置中手动指定源语言'
       ),
       'detect'

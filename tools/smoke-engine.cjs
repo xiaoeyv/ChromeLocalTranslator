@@ -294,7 +294,40 @@ function namedError(name, message) {
   check('低置信度 ASCII → 兜底 en', source.ok && source.data.lang === 'en' && source.data.strategy === 'ascii-fallback');
 
   source = await detector.resolveSource('这是一段中文');
-  check('低置信度非 ASCII → 报错而不是瞎猜', !source.ok && source.error.code === 'E_PAIR_UNAVAILABLE');
+  check(
+    '低置信度但文字可判 → 按文字判 zh，而不是报错',
+    source.ok && source.data.lang === 'zh-Hans' && source.data.strategy === 'script',
+    source.data || source.error
+  );
+
+  source = await detector.resolveSource('これはテストです');
+  check('假名 → ja', source.ok && source.data.lang === 'ja' && source.data.strategy === 'script');
+
+  source = await detector.resolveSource('Привет мир');
+  check(
+    '西里尔文短句判不出（ru/uk 无法区分）→ 仍然报错',
+    !source.ok && source.error.code === 'E_PAIR_UNAVAILABLE',
+    source.error
+  );
+  check('报错带可识别的原因，便于 UI 给「手动指定源语言」按钮', source.error.detail.reason === 'unreliable-source');
+
+  source = await detector.resolveSource('café');
+  check('极短拉丁文本 → 报错（不瞎猜）', !source.ok && source.error.code === 'E_PAIR_UNAVAILABLE');
+
+  state.detectImpl = () => [{ detectedLanguage: 'de', confidence: 0.32 }];
+  source = await detector.resolveSource('Größe und Länge der Datei im Verzeichnis');
+  check(
+    '低置信度但文本够长 → 采信模型首选',
+    source.ok && source.data.lang === 'de' && source.data.strategy === 'detected-weak',
+    source.data || source.error
+  );
+
+  source = await detector.resolveSource('这是中文', { target: 'zh-Hans' });
+  check(
+    '文本已是目标语言 → 直接返回目标语言且不调检测',
+    source.ok && source.data.lang === 'zh-Hans' && source.data.sameLanguage === true && source.data.strategy === 'target',
+    source.data || source.error
+  );
 
   state.detectImpl = () => [{ detectedLanguage: 'zh', confidence: 0.93 }];
   source = await detector.resolveSource('这是一段中文');

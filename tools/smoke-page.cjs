@@ -188,6 +188,17 @@ check('日文假名命中 ja', lang.looksLikeTarget('こんにちは世界', 'ja
 check('西里尔字母命中 ru', lang.looksLikeTarget('Привет мир', 'ru') === true);
 check('繁体段落对 zh 目标同样跳过', lang.looksLikeTarget('這是一段繁體中文，用來測試。', 'zh-Hans') === true);
 
+check('文字判定：纯汉字 → zh', lang.scriptLanguage('这是一段中文文本') === 'zh');
+check('文字判定：出现假名 → ja（即使含汉字）', lang.scriptLanguage('日本語のテスト') === 'ja');
+check('文字判定：谚文 → ko', lang.scriptLanguage('한국어 테스트') === 'ko');
+check('文字判定：希腊文 → el', lang.scriptLanguage('Ελληνικό κείμενο') === 'el');
+check('文字判定：泰文 → th', lang.scriptLanguage('ข้อความภาษาไทย') === 'th');
+check('文字判定：阿拉伯文 → ar', lang.scriptLanguage('نص عربي') === 'ar');
+check('文字判定：西里尔文不作判定（ru/uk 无法区分）', lang.scriptLanguage('Привет мир') === null);
+check('文字判定：拉丁文不作判定', lang.scriptLanguage('Hello world') === null);
+check('文字判定：中英混排以拉丁为主 → null', lang.scriptLanguage('使用 Chrome API') === null);
+check('文字判定：空文本 → null', lang.scriptLanguage('   ') === null);
+
 /* ---------- 1c. 横向 flex / grid 保护 ---------- */
 
 const flexRow = { __display: 'flex', __flexDirection: 'row' };

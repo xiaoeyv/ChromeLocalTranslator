@@ -153,7 +153,7 @@
 
       let resolvedSource = source;
       if (source === 'auto') {
-        const detection = await CLT.detector.resolveSource(this.sampleText());
+        const detection = await CLT.detector.resolveSource(this.sampleText(), { target });
         if (!detection.ok) {
           this.status = STATUS.ERROR;
           this.error = detection.error;
