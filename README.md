@@ -1,12 +1,28 @@
 # ChromeLocalTranslator
 
-轻量、本地优先、隐私优先的浏览器内置 AI 翻译扩展（Chrome MV3）。
+### ✨ 本地优先、隐私优先的 Chrome 内置 AI 翻译扩展：划词即时翻译、整页双语对照、跨会话缓存，网页文本不出浏览器 🔒
 
-翻译在设备端完成，网页文本不会上传到任何服务器；扩展不含遥测、广告、远程脚本，也不申请任何站点权限。
-首次使用某个语言对时，Chrome 需要联网下载该语言模型（由浏览器完成），之后翻译全程离线。
+![Platform](https://img.shields.io/badge/Chrome-138%2B-4285F4?logo=googlechrome&logoColor=white)
+![Manifest](https://img.shields.io/badge/Manifest-V3-blue)
+![Version](https://img.shields.io/badge/version-1.0.0-blue)
+![ZIP](https://img.shields.io/badge/ZIP-86%20KB-informational)
+![Dependencies](https://img.shields.io/badge/dependencies-0-orange)
+![Host permissions](https://img.shields.io/badge/host%20permissions-0-brightgreen)
+![Tests](https://img.shields.io/badge/tests-251%20passed-success)
+![License](https://img.shields.io/badge/license-MIT-green)
+![CI](https://github.com/xiaoeyv/ChromeLocalTranslator/actions/workflows/ci.yml/badge.svg)
 
-> 当前版本：**1.0.0（首个正式版）**
-> 引擎封装、划词翻译、整页双语对照、跨会话缓存、设置与清理均已完成，测试矩阵与隐私审计脚本齐备。
+纯原生 JavaScript（Manifest V3）+ **零构建、零第三方依赖**，安装包约 86 KB。
+翻译调用浏览器内置 `Translator` / `LanguageDetector`，不接入任何云端翻译 API。
+
+支持桌面版 Chrome 138+（`minimum_chrome_version` 已写入 manifest，低于此版本无法安装）。
+
+🛠️ **Active development / 持续迭代中**
+
+> **Warning**
+>
+> **首次使用某个语言对时，Chrome 需要联网下载该语言模型。** 下载由浏览器自身的模型分发机制完成，不经过本扩展，也不包含你正在翻译的文本。
+> 下载完成后翻译全程离线；扩展自身零网络请求、零遥测、零远程脚本，也不申请任何站点权限。
 
 ## 功能
 
@@ -136,6 +152,22 @@ node tools/make-icons.mjs             # 重新生成图标
 
 DOM 遍历、插入与恢复无法用纯函数覆盖，手动验证用 `tools/test-page.html`
 （本地打开，需在扩展详情页开启「允许访问文件网址」），逐项清单见 [docs/TEST-MATRIX.md](docs/TEST-MATRIX.md)。
+
+每次 push 与 PR 都会跑同一套自检与审计（`.github/workflows/ci.yml`）。
+
+### 打包发布
+
+```bash
+# 只打包运行时文件：manifest + 源码 + 图标 + LICENSE/PRIVACY/CHANGELOG
+# 注意：不要用 PowerShell 的 Compress-Archive —— 它会写出反斜杠路径，跨平台解压会压平目录
+tar -a -c -f dist/ChromeLocalTranslator-<version>.zip \
+  manifest.json src assets LICENSE PRIVACY.md CHANGELOG.md
+
+node tools/make-release-notes.cjs     # 从实际 ZIP 读取体积与 SHA-256，生成发布说明
+gh release create v<version> dist/ChromeLocalTranslator-<version>.zip \
+  --title "ChromeLocalTranslator <version>" \
+  --notes-file "dist/RELEASE-NOTES-<version>.md"
+```
 
 ## 目录
 

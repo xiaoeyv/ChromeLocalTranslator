@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  self-check:
+    name: 自检（无需浏览器）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # 6 套冒烟测试：协议/引擎/浮层/整页/缓存，全部是零依赖的 Node 脚本
+      - name: 冒烟测试
+        run: |
+          for file in tools/smoke-*.cjs; do
+            echo "::group::$file"
+            node "$file"
+            echo "::endgroup::"
+          done
+
+      # 发布审计：权限白名单、零 host 权限、无 eval/fetch/innerHTML、版本号三处一致
+      - name: 发布审计
+        run: node tools/audit.cjs
