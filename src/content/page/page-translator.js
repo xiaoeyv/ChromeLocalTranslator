@@ -43,6 +43,7 @@
       translated: 0,
       inplace: 0,
       skipped: 0,
+      skippedSameLanguage: 0,
       failed: 0,
       cacheHits: 0,
       dynamicUnits: 0,
@@ -393,6 +394,14 @@
           this.stats.skipped += 1;
           return;
         }
+      }
+
+      // 逐段兜底：页面级语言判定只看样本，混合语言页面里"本来就是目标语言"的段落
+      // 绝不能进模型被二次创作（中文进中文模型只会被改写）。
+      if (CLT.lang.looksLikeTarget(unit.text, this.pairInfo.tgt)) {
+        this.stats.skipped += 1;
+        this.stats.skippedSameLanguage += 1;
+        return;
       }
 
       const key = `${this.pairInfo.tgt}|${unit.text}`;

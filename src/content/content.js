@@ -254,6 +254,19 @@
       return;
     }
 
+    // 兜底：检测置信度不足或用户把源语言写死时，中文段落仍可能被送进中文模型。
+    // 这里按文字占比直接判"已是目标语言"，不调用模型、不写缓存。
+    if (CLT.lang.looksLikeTarget(text, target)) {
+      card.renderSuccess({
+        source: text,
+        translation: text,
+        meta: `${pairLabel(resolvedSource, target)} · 原文已是目标语言`,
+        copyable: false
+      });
+      ok(sendResponse, message.id, { status: 'selection-same-language', chars: text.length });
+      return;
+    }
+
     // 划词与整页共用同一份 IndexedDB 缓存：先查，命中就不必再推理
     const cachedTranslation = await readCache(resolvedSource, target, text);
     if (cachedTranslation) {

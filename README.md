@@ -8,7 +8,7 @@
 ![ZIP](https://img.shields.io/badge/ZIP-86%20KB-informational)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-orange)
 ![Host permissions](https://img.shields.io/badge/host%20permissions-0-brightgreen)
-![Tests](https://img.shields.io/badge/tests-251%20passed-success)
+![Tests](https://img.shields.io/badge/tests-277%20passed-success)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![CI](https://github.com/xiaoeyv/ChromeLocalTranslator/actions/workflows/ci.yml/badge.svg)
 
@@ -198,6 +198,7 @@ tools/             audit.cjs  smoke-*.cjs  make-icons.mjs  test-page.html
 - 已翻译页面再点「翻译当前页面」会先恢复再重译（幂等，但有重建开销）；`paused` 状态同理。
 - 动态内容每批最多 200 段，且只在主流程结束后开始监听；页面框架整棵替换译文节点时不自动补齐。
 - 缓存不区分页面来源：同一句话在任何站点都算命中（这是有意为之，用于跨站复用）。
+- 目标语言是中文时，已是中文的段落（含繁体）会原样跳过、不做简繁转换——宁可保留一段繁体，也不要让模型把中文重写一遍。
 - 修改扩展代码后，已打开页面里的旧内容脚本会失效，刷新页面即可恢复。
 
 ## 文档

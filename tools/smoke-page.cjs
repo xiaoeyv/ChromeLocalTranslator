@@ -23,7 +23,11 @@ sandbox.getComputedStyle = (element) => ({
 });
 vm.createContext(sandbox);
 
-for (const file of ['src/shared/constants.js', 'src/content/page/dom-rules.js']) {
+for (const file of [
+  'src/shared/constants.js',
+  'src/content/engine/lang.js',
+  'src/content/page/dom-rules.js'
+]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), sandbox, { filename: file });
 }
 
@@ -146,6 +150,43 @@ check(
   '不含链接/按钮不算短标签',
   rules.isShortLabelRegion(el('div'), 'Home / Docs') === false
 );
+
+/* ---------- 1e. 同一行/同一组的模式必须统一 ---------- */
+
+check('isShortText：短标签为真', rules.isShortText('Name') === true);
+check('isShortText：空串视为短', rules.isShortText('') === true);
+check('isShortText：长正文为假', rules.isShortText('x'.repeat(80)) === false);
+check('isShortText：超过 10 个词为假', rules.isShortText('a b c d e f g h i j k') === false);
+
+check(
+  '全组短文本 → 整组原地替换（表格/卡片这类密集数据）',
+  rules.electGroupMode({ hasControl: false, texts: ['Name', 'Status'] }) === 'inplace'
+);
+check(
+  '组内有控件 → 整组原地替换',
+  rules.electGroupMode({ hasControl: true, texts: ['Name', 'A'.repeat(200)] }) === 'inplace'
+);
+check(
+  '组内有正文 → 整组双语插入（保留原文）',
+  rules.electGroupMode({ hasControl: false, texts: ['Name', 'y'.repeat(200)] }) === 'block'
+);
+check('空组默认双语', rules.electGroupMode({}) === 'block');
+
+/* ---------- 1f. 同语言判定（不进模型） ---------- */
+
+const lang = sandbox.CLT.lang;
+
+check('中文段落判定为已是目标语言', lang.looksLikeTarget('这是一个中文段落，用来测试。', 'zh-Hans') === true);
+check('英文段落不误判', lang.looksLikeTarget('This is an English paragraph.', 'zh-Hans') === false);
+check(
+  '中英混排但以英文为主 → 仍要翻译',
+  lang.looksLikeTarget('使用 Chrome API', 'zh-Hans') === false,
+  lang.looksLikeTarget('使用 Chrome API', 'zh-Hans')
+);
+check('目标语言是拉丁文时不做文字启发', lang.looksLikeTarget('中文段落', 'en') === false);
+check('日文假名命中 ja', lang.looksLikeTarget('こんにちは世界', 'ja') === true);
+check('西里尔字母命中 ru', lang.looksLikeTarget('Привет мир', 'ru') === true);
+check('繁体段落对 zh 目标同样跳过', lang.looksLikeTarget('這是一段繁體中文，用來測試。', 'zh-Hans') === true);
 
 /* ---------- 1c. 横向 flex / grid 保护 ---------- */
 

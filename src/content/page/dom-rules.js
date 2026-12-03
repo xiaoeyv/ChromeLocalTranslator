@@ -396,6 +396,41 @@
     }
   }
 
+  /* ---------- 同级项（一行/一组）的模式统一 ---------- */
+
+  /** 同一行/同一列表里，短文本的判定阈值 */
+  const GROUP_SHORT_CHARS = 60;
+  const GROUP_SHORT_WORDS = 10;
+
+  function isShortText(text) {
+    const value = typeof text === 'string' ? text : '';
+    if (!value) return true;
+    if (value.length > GROUP_SHORT_CHARS) return false;
+    return value.split(/\s+/).filter(Boolean).length <= GROUP_SHORT_WORDS;
+  }
+
+  /**
+   * 给一组同级项（表格一行、列表、卡片行）统一决定渲染模式
+   *
+   * 为什么必须"整组一致"：同一行里左边单元格原地替换、右边单元格插一条块级译文，
+   * 行高会被撑开、对齐被打乱，看起来像渲染出错。
+   *
+   * 判定顺序：
+   * 1. 组内有控件/短标签项（导航风格）→ 全组原地替换；
+   * 2. 全组都是短文本（表格/卡片这类密集数据）→ 全组原地替换；
+   * 3. 只要有一项是真正的正文 → 全组双语插入（保留原文优先）。
+   *
+   * @param {{hasControl?:boolean, texts?:string[]}} input
+   * @returns {'inplace'|'block'}
+   */
+  function electGroupMode(input) {
+    const opts = input || {};
+    const texts = Array.isArray(opts.texts) ? opts.texts : [];
+    if (opts.hasControl) return 'inplace';
+    if (texts.length > 0 && texts.every(isShortText)) return 'inplace';
+    return 'block';
+  }
+
   CLT.domRules = Object.freeze({
     SKIP_SELECTOR,
     SKIP_TAGS,
@@ -416,6 +451,8 @@
     isInsideContentRegion,
     isControlRegion,
     isShortLabelRegion,
+    isShortText,
+    electGroupMode,
     normalizeText,
     textOfBlock,
     splitForTranslation,

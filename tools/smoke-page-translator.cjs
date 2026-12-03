@@ -604,6 +604,76 @@ function spans() {
     state.texts
   );
 
+  /* 7.8 表格同一行必须整组统一模式（不能一半原地替换、一半插双语） */
+  resetPage();
+  const trShort = new FakeElement('tr');
+  const cellName = new FakeElement('td', { text: 'Name' });
+  const cellStatus = new FakeElement('td', { text: 'Status' });
+  trShort.appendChild(cellName);
+  trShort.appendChild(cellStatus);
+  document.body.appendChild(trShort);
+
+  const trMixed = new FakeElement('tr');
+  const cellLabel = new FakeElement('td', { text: 'License' });
+  const cellProse = new FakeElement('td', {
+    text: 'Permission is hereby granted, free of charge, to any person obtaining a copy of this software.'
+  });
+  trMixed.appendChild(cellLabel);
+  trMixed.appendChild(cellProse);
+  document.body.appendChild(trMixed);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  const rowSnap = translator.snapshot();
+
+  check('全短的一行：整行原地替换', cellName.textContent === '译:Name' && cellStatus.textContent === '译:Status', [
+    cellName.textContent,
+    cellStatus.textContent
+  ]);
+  check(
+    '全短的一行没有插入任何双语节点',
+    trShort.find((node) => node.hasAttribute('data-clt'), []).length === 0
+  );
+  check(
+    '含正文的一行：整行双语插入（原文保留）',
+    cellLabel.textContent.startsWith('License') && cellProse.textContent.startsWith('Permission'),
+    [cellLabel.textContent.slice(0, 20), cellProse.textContent.slice(0, 20)]
+  );
+  check(
+    '含正文的一行插入 2 个译文节点',
+    trMixed.find((node) => node.hasAttribute('data-clt'), []).length === 2,
+    trMixed.find((node) => node.hasAttribute('data-clt'), []).length
+  );
+  check('同一行内模式一致（不会混用）', cellLabel.textContent !== '译:License');
+  check('整组统计正确（2 原地 + 2 双语）', rowSnap.stats.inplace === 2 && rowSnap.stats.translated === 4, rowSnap.stats);
+
+  /* 7.9 同语言段落不进模型 */
+  resetPage();
+  const enPara = new FakeElement('p', { text: 'This paragraph is English and should be translated.' });
+  const zhPara = new FakeElement('p', { text: '这一段已经是中文，不应该再送进模型。' });
+  document.body.appendChild(enPara);
+  document.body.appendChild(zhPara);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  const sameLangSnap = translator.snapshot();
+
+  check(
+    '中文段落原样保留（不被再创作）',
+    zhPara.textContent === '这一段已经是中文，不应该再送进模型。',
+    zhPara.textContent
+  );
+  check('中文段落没有插入译文', zhPara.nextElementSibling === null);
+  check('统计里记录「已是目标语言」', sameLangSnap.stats.skippedSameLanguage === 1, sameLangSnap.stats);
+  check('英文段落照常翻译', !!enPara.nextElementSibling && enPara.nextElementSibling.getAttribute('data-clt') === 'tr');
+  check(
+    '引擎只收到英文（中文从未离开页面）',
+    state.texts.every((text) => !/[\u4e00-\u9fff]/.test(text)),
+    state.texts
+  );
+
   /* 7b. 空转防御：收集到单元却一段没处理 */
   const guard = new CLT.content.PageTranslator();
   guard.total = 23;

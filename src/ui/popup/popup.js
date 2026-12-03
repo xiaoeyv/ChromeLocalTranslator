@@ -90,6 +90,7 @@
     parts.push(`推理 ${stats.translated || 0} 段`);
     if (stats.inplace) parts.push(`原地替换 ${stats.inplace} 处`);
     if (stats.cacheHits) parts.push(`缓存 ${stats.cacheHits} 段`);
+    if (stats.skippedSameLanguage) parts.push(`已是目标语言 ${stats.skippedSameLanguage} 段`);
     if (stats.skipped) parts.push(`跳过 ${stats.skipped} 段`);
     if (stats.failed) parts.push(`失败 ${stats.failed} 段`);
 

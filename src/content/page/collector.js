@@ -97,6 +97,75 @@
     walk(root);
   }
 
+  /** 这些容器的直接子元素是「同级项」，必须整组统一模式 */
+  const PEER_TAGS = {
+    TR: ['TD', 'TH'],
+    UL: ['LI'],
+    OL: ['LI'],
+    DL: ['DT', 'DD']
+  };
+
+  /** 找出需要整组判定的同级项；不足 2 项时无需统一 */
+  function peerElementsOf(element) {
+    const allowed = PEER_TAGS[element.tagName];
+    const children = element.children || [];
+    const peers = [];
+
+    if (allowed) {
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i];
+        if (allowed.indexOf(child.tagName) === -1) continue;
+        if (rules.shouldSkipElement(child)) continue;
+        peers.push(child);
+      }
+    } else if (rules.isHorizontalContainer(element)) {
+      // 卡片行 / 指标行：横向排布的直接子项
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i];
+        if (rules.shouldSkipElement(child)) continue;
+        if (!rules.isBlockLevel(child.tagName) && !rules.isControlRegion(child)) continue;
+        peers.push(child);
+      }
+    }
+
+    return peers.length >= 2 ? peers : null;
+  }
+
+  /**
+   * 整组统一模式后一次性产出单元
+   * 同一行里混用「原地替换 + 双语插入」会撑开行高、破坏对齐，所以先整组投票。
+   * @returns {boolean} true 表示本组已处理完（调用方不再递归）
+   */
+  function emitGroup(peers, push) {
+    const items = [];
+
+    for (const peer of peers) {
+      if (rules.isControlRegion(peer)) {
+        items.push({ el: peer, control: true, text: '' });
+        continue;
+      }
+      // 有复杂结构（嵌套列表、单元格里再套块级容器）→ 交回常规递归，避免破坏结构
+      if (!isTextBlock(peer)) return false;
+      items.push({
+        el: peer,
+        control: false,
+        text: rules.normalizeText(rules.textOfBlock(peer), { preserveNewlines: true })
+      });
+    }
+
+    const mode = rules.electGroupMode({
+      hasControl: items.some((item) => item.control || rules.isShortLabelRegion(item.el, item.text)),
+      texts: items.map((item) => item.text)
+    });
+
+    for (const item of items) {
+      if (mode === 'inplace') collectInPlace(item.el, push);
+      else push(makeBlockUnit(item.el, item.text));
+    }
+
+    return true;
+  }
+
   /**
    * @param {Element} root 从该元素开始（包含自身）
    * @param {{maxUnits?:number, maxChars?:number}} [options]
@@ -134,6 +203,10 @@
         collectInPlace(element, push);
         return;
       }
+
+      // 表格一行 / 一个列表 / 卡片行：先整组统一模式，避免同一行里两种策略并存
+      const peers = peerElementsOf(element);
+      if (peers && emitGroup(peers, push)) return;
 
       if (isTextBlock(element)) {
         const text = rules.normalizeText(rules.textOfBlock(element), { preserveNewlines: true });
