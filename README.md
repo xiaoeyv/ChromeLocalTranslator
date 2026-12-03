@@ -17,6 +17,20 @@
 - **跨会话缓存**：IndexedDB（扩展 origin），按「语言对 + 原文哈希」命中，LRU 淘汰，设置页可统计与清空。
 - **模型管理**：真实下载进度、可用性矩阵、失败分类（需要用户手势 / 网络 / 存储）。
 
+## 界面预览
+
+| Popup 控制面板 | 划词入口（右键菜单） |
+|---|---|
+| ![](docs/ScreenShot1.png) | ![](docs/ScreenShot2.png) |
+
+| 整页双语 · GitHub 首页 | 深色模式 · 划词浮层 |
+|---|---|
+| ![](docs/ScreenShot3.png) | ![](docs/ScreenShot5.png) |
+
+| Options：环境检测 / 语言模型 / 翻译缓存 |
+|---|
+| ![](docs/ScreenShot4.png) |
+
 ## 安装（开发者模式）
 
 1. Chrome 138+ 桌面版，打开 `chrome://extensions/`。
