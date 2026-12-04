@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **设置页「默认展示模式」改完不保存**：Options 的持久化监听是一个手写数组 `[ui.source, ui.target, ui.dynamic, ui.debug]`，新增的 `defaultMode` 下拉没有加进去——单独改它不会触发任何写入（改别的字段时才会被顺带写进去，所以看起来"时好时坏"）。
+  改为按控件类型遍历 `ui` 表自动绑定（`SELECT` / `INPUT`，模型面板的两个下拉显式排除），以后新增设置字段不可能再漏。
+- 发布审计新增「设置链路一致性」检查：`DEFAULT_SETTINGS` / `settings.js` 校验器 / Options 表单三处交叉核对，缺任何一处直接 FAIL。
+
 ### Added
 
 - **两种整页展示模式**：

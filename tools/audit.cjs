@@ -182,6 +182,74 @@ if (!readme.includes(version)) {
   pass(`README 版本号与 manifest 一致（${version}）`);
 }
 
+/* ---------------- 8. 设置项三处一致性 ---------------- */
+
+/**
+ * 设置链路有三段，任何一段漏掉都会表现为"改了没保存"：
+ *   DEFAULT_SETTINGS（默认值）→ settings.js（校验器）→ Options 表单（可编辑）
+ * 这里做静态交叉核对，避免再出现"新加了字段但忘了接线"。
+ */
+function sliceBlock(source, marker) {
+  const start = source.indexOf(marker);
+  if (start < 0) return '';
+  const end = source.indexOf('});', start);
+  return end < 0 ? source.slice(start) : source.slice(start, end);
+}
+
+/** 按花括号配对截取一个函数体（只用于结构简单、无字符串花括号的目标） */
+function sliceFunction(source, marker) {
+  const start = source.indexOf(marker);
+  if (start < 0) return '';
+  const open = source.indexOf('{', start);
+  if (open < 0) return '';
+
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(open, i + 1);
+    }
+  }
+  return source.slice(open);
+}
+
+const constantsSrc = fs.readFileSync(path.join(ROOT, 'src/shared/constants.js'), 'utf8');
+const settingsSrc = fs.readFileSync(path.join(ROOT, 'src/background/settings.js'), 'utf8');
+const optionsSrc = fs.readFileSync(path.join(ROOT, 'src/ui/options/options.js'), 'utf8');
+
+const settingsKeys = new Set(
+  [...sliceBlock(constantsSrc, 'CLT.DEFAULT_SETTINGS').matchAll(/^\s{4}([A-Za-z]+):/gm)].map(
+    (match) => match[1]
+  )
+);
+const validatorKeys = new Set(
+  [...settingsSrc.matchAll(/^\s{4}([A-Za-z]+):\s*\(v\)/gm)].map((match) => match[1])
+);
+const formKeys = new Set(
+  [...sliceFunction(optionsSrc, 'function readForm()').matchAll(/^\s{6}([A-Za-z]+):/gm)].map(
+    (match) => match[1]
+  )
+);
+
+if (!settingsKeys.size || !validatorKeys.size || !formKeys.size) {
+  fail('设置项核对失败（解析不到 DEFAULT_SETTINGS / 校验器 / 表单字段）');
+} else {
+  // version/theme 不进表单：前者是结构版本，后者目前由系统外观决定
+  const FORM_EXEMPT = new Set(['version', 'theme']);
+  const missingInForm = [...settingsKeys].filter((key) => !FORM_EXEMPT.has(key) && !formKeys.has(key));
+  const missingValidator = [...formKeys].filter((key) => !validatorKeys.has(key));
+
+  if (missingInForm.length) {
+    fail('设置项没有暴露在 Options 表单里', missingInForm.join(', '));
+  } else if (missingValidator.length) {
+    fail('表单字段缺少校验器（改动会被静默丢弃）', missingValidator.join(', '));
+  } else {
+    pass(`设置链路一致：${settingsKeys.size} 项默认值 / ${formKeys.size} 项表单 / ${validatorKeys.size} 个校验器`);
+  }
+}
+
 /* ---------------- 输出 ---------------- */
 
 console.log('=== 发布前审计 ===\n');

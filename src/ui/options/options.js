@@ -439,11 +439,37 @@
       clearCache();
     });
 
+    // 缓存面板的副作用：开关/上限变化后要刷新统计（持久化由上面的统一绑定负责）
     for (const node of [ui.cacheEnabled, ui.cacheMax]) {
       node.addEventListener('change', async () => {
-        schedulePersist();
         await refreshCache();
       });
+    }
+  }
+
+  /**
+   * 统一绑定持久化
+   *
+   * 之前这里是手写数组（[ui.source, ui.target, ui.dynamic, ui.debug]），
+   * 新增「默认展示模式」时忘了加进去 —— 表现为"改它不保存，改别的字段才顺带保存"。
+   * 改成按控件类型自动覆盖 ui 表里的所有表单元素，以后新增字段不可能再漏。
+   *
+   * 模型面板的两个下拉不在持久化范围内（它们只决定"下载哪个语言对"），
+   * 通过 MODEL_ONLY 显式排除，并由各自的 change 处理刷新模型状态。
+   */
+  const MODEL_ONLY = new Set([ui.modelSource, ui.modelTarget]);
+
+  function bindPersistControls() {
+    for (const node of Object.values(ui)) {
+      if (!node || typeof node.addEventListener !== 'function') continue;
+      if (MODEL_ONLY.has(node)) continue;
+
+      const tag = String(node.tagName || '').toUpperCase();
+      if (tag !== 'SELECT' && tag !== 'INPUT') continue;
+      if (tag === 'INPUT' && !['checkbox', 'text', 'number', 'radio'].includes(node.type)) continue;
+
+      node.addEventListener('change', schedulePersist);
+      if (tag === 'INPUT' && node.type !== 'checkbox') node.addEventListener('input', schedulePersist);
     }
   }
 
@@ -459,9 +485,7 @@
     ctx.settings = res.ok ? { ...CLT.DEFAULT_SETTINGS, ...res.data } : { ...CLT.DEFAULT_SETTINGS };
     applySettings(ctx.settings);
 
-    for (const node of [ui.source, ui.target, ui.dynamic, ui.debug]) {
-      node.addEventListener('change', schedulePersist);
-    }
+    bindPersistControls();
 
     ui.target.addEventListener('change', () => {
       ui.modelTarget.value = ui.target.value;

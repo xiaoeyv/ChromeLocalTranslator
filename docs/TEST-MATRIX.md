@@ -18,7 +18,7 @@ node tools/smoke-page-translator.cjs  # 124 项
 node tools/smoke-cache.cjs            # 23 项
 ```
 
-合计 **354 项**自动化断言（不含审计的 12 项静态检查）。
+合计 **354 项**自动化断言（不含审计的 13 项静态检查）。
 
 | 脚本 | 覆盖的关键行为 |
 |---|---|
