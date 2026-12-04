@@ -40,7 +40,9 @@ const body = changelog
     { lines: [], done: false }
   )
   .lines.join('\n')
-  .trim();
+  .trim()
+  // 去掉 CHANGELOG 里的版本标题（GitHub Release 已有自己的标题，重复一层不好看）
+  .replace(/^##\s*\[[^\]]+\][^\n]*\n+/, '');
 
 const sizeKb = (fs.statSync(zipPath).size / 1024).toFixed(1);
 const sha256 = crypto.createHash('sha256').update(fs.readFileSync(zipPath)).digest('hex').toUpperCase();
