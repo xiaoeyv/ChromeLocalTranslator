@@ -973,6 +973,7 @@ function hasTranslationAfter(element) {
 
   const dynAdded = new FakeElement('p', { text: 'Dynamically added paragraph.' });
   document.body.appendChild(dynAdded);
+  translator.dynamicRoots.push(dynAdded);
   await translator.translateDynamic();
 
   check(
@@ -997,6 +998,7 @@ function hasTranslationAfter(element) {
 
   const dynAdded2 = new FakeElement('p', { text: 'Dynamically added paragraph.' });
   document.body.appendChild(dynAdded2);
+  translator.dynamicRoots.push(dynAdded2);
   await translator.translateDynamic();
 
   check('对照：双语模式下动态内容仍插双语节点', hasTranslationAfter(dynAdded2));
@@ -1004,6 +1006,99 @@ function hasTranslationAfter(element) {
     '对照：双语模式下动态内容保留原文',
     dynAdded2.textContent === 'Dynamically added paragraph.',
     dynAdded2.textContent
+  );
+
+  /* 7.20 只追加文本节点（框架用 textContent 更新）也要能翻译 */
+  resetPage();
+  const textHost = new FakeElement('p', { text: 'Placeholder.' });
+  document.body.appendChild(textHost);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive' });
+  await waitIdle(translator);
+
+  // 模拟框架用 el.textContent = '...' 更新：addedNodes 里只有一个 Text
+  const newText = makeTextNode('Fresh text written by the framework.', textHost);
+  textHost.childNodes = [newText];
+  translator.onMutations([{ addedNodes: [newText] }]);
+  check(
+    '文本节点新增被识别为变更根（父元素入队）',
+    translator.dynamicRoots.length === 1 && translator.dynamicRoots[0] === textHost,
+    translator.dynamicRoots.length
+  );
+
+  translator.dynamicRoots.length = 0;
+  translator.dynamicRoots.push(textHost);
+  await translator.translateDynamic();
+  check(
+    '纯文本更新也会被翻译',
+    textHost.textContent === '译:Fresh text written by the framework.',
+    textHost.textContent
+  );
+
+  /* 7.21 主流程运行期间到达的变更，finish 后补翻（旧实现直接丢弃） */
+  resetPage();
+  const slowBase = new FakeElement('p', { text: 'Base paragraph translated slowly.' });
+  document.body.appendChild(slowBase);
+
+  translator = new CLT.content.PageTranslator();
+  state.delay = 40;
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive' });
+
+  const latePara = new FakeElement('p', { text: 'Arrived while the main run was still going.' });
+  document.body.appendChild(latePara);
+  translator.dynamicRoots.push(latePara);
+  await translator.translateDynamic(); // 主流程仍在跑 → 应挂起而非丢弃
+  check('运行期变更被挂起而不是丢弃', translator.dynamicPending === true && translator.dynamicRoots.length === 1);
+
+  state.delay = 0;
+  await waitIdle(translator);
+  await new Promise((resolve) => setTimeout(resolve, 30)); // 等 finish 里排的 0ms 补翻
+
+  check(
+    '主流程结束后补翻了运行期到达的内容',
+    latePara.textContent === '译:Arrived while the main run was still going.',
+    latePara.textContent
+  );
+
+  /* 7.22 已被跳过的单元不消耗动态预算 */
+  resetPage();
+  const budgetPara = new FakeElement('p', { text: 'Paragraph already translated once.' });
+  document.body.appendChild(budgetPara);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive' });
+  await waitIdle(translator);
+
+  const beforeUnits = translator.snapshot().stats.dynamicUnits;
+  translator.dynamicRoots.push(budgetPara); // 已翻译过的同一段再入队
+  await translator.translateDynamic();
+  check(
+    '重复入队的已翻译内容不消耗动态预算',
+    translator.snapshot().stats.dynamicUnits === beforeUnits,
+    translator.snapshot().stats.dynamicUnits
+  );
+  check('原文没有被二次替换', budgetPara.textContent === '译:Paragraph already translated once.', budgetPara.textContent);
+
+  /* 7.23 预算只剩很少时，新内容仍要优先于整页旧内容（旧实现会全文重扫把窗口吃光） */
+  resetPage();
+  for (let i = 0; i < 10; i += 1) {
+    document.body.appendChild(new FakeElement('p', { text: `Old paragraph number ${i} already handled.` }));
+  }
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive' });
+  await waitIdle(translator);
+
+  const lastPara = new FakeElement('p', { text: 'Brand new lazy loaded paragraph.' });
+  document.body.appendChild(lastPara);
+  translator.stats.dynamicUnits = CLT.LIMITS.PAGE_DYNAMIC_MAX_UNITS - 2; // 只剩 2 个配额
+  translator.dynamicRoots.push(lastPara);
+  await translator.translateDynamic();
+
+  check(
+    '配额紧张时新内容仍被翻译（不再被整页旧内容挤掉）',
+    lastPara.textContent === '译:Brand new lazy loaded paragraph.',
+    lastPara.textContent
   );
 
   /* 7b. 空转防御：收集到单元却一段没处理 */

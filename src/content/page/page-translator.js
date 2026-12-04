@@ -87,6 +87,10 @@
       this.runToken = 0;
       this.observer = null;
       this.dynamicTimer = null;
+      /** 待处理的变更根节点（只扫这些子树，不重扫全文） */
+      this.dynamicRoots = [];
+      /** 主流程运行期间到达的变更：标记为待处理，finish 后补翻 */
+      this.dynamicPending = false;
       this.dynamicEnabled = true;
 
       this.startedAt = 0;
@@ -142,6 +146,8 @@
       this.prefetched.clear();
       this.pendingWrites.length = 0;
       this.unitLang.clear();
+      this.dynamicRoots.length = 0;
+      this.dynamicPending = false;
       this.error = null;
       this.note = null;
       this.stats = emptyStats();
@@ -450,6 +456,9 @@
       this.flushWrites();
       if (this.dynamicEnabled) this.startObserver();
 
+      // 主流程期间到达的变更被挂起了，这里补翻（旧实现直接丢弃，内容就永久漏翻）
+      if (this.dynamicPending && this.dynamicRoots.length) this.scheduleDynamic(0);
+
       console.info(
         `[CLT] 整页翻译结束：推理 ${this.stats.translated} 段（原地替换 ${this.stats.inplace} 处）· 缓存 ${this.stats.cacheHits} 段 · 跳过 ${this.stats.skipped} 段 · 失败 ${this.stats.failed} 段`
       );
@@ -731,60 +740,157 @@
         clearTimeout(this.dynamicTimer);
         this.dynamicTimer = null;
       }
+      this.dynamicRoots.length = 0;
+      this.dynamicPending = false;
     }
 
     onMutations(records) {
-      let relevant = 0;
+      let changed = false;
+
       for (const record of records) {
         for (const node of record.addedNodes) {
-          if (node.nodeType !== 1) continue;
-          // 我们自己插入的节点会触发 mutation，必须排除，否则会自激
-          if (node.hasAttribute('data-clt') || node.hasAttribute('data-clt-state')) continue;
-          relevant += 1;
+          // 元素节点直接作为根；纯文本节点用它的父元素——
+          // 框架常用 `el.textContent = '...'` 更新内容，此时 addedNodes 里只有 Text，
+          // 老实现直接 `nodeType !== 1` 跳过，这类更新永远不会被翻译。
+          const root =
+            node.nodeType === 1 ? node : node.nodeType === 3 ? node.parentElement : null;
+          if (!root) continue;
+          if (this.isOurNode(root)) continue; // 自己插入的节点会触发 mutation，排除掉避免自激
+          if (this.addDynamicRoot(root)) changed = true;
         }
       }
-      if (!relevant) return;
 
-      if (this.dynamicTimer) clearTimeout(this.dynamicTimer);
-      this.dynamicTimer = setTimeout(() => {
-        this.dynamicTimer = null;
-        this.translateDynamic();
-      }, 400);
+      if (!changed) return;
+      this.scheduleDynamic();
     }
 
+    /** 译文节点 / 已处理块：都不是"新内容" */
+    isOurNode(node) {
+      if (!node || node.nodeType !== 1) return false;
+      if (typeof node.closest === 'function') {
+        try {
+          if (node.closest('[data-clt]')) return true;
+        } catch (err) {
+          // 忽略选择器异常，退回属性判断
+        }
+      }
+      return (
+        typeof node.hasAttribute === 'function' &&
+        (node.hasAttribute('data-clt') || node.hasAttribute('data-clt-state'))
+      );
+    }
+
+    /** 维护待处理根节点列表：去掉祖先/后代重复，并限制数量防止无限增长 */
+    addDynamicRoot(root) {
+      if (!root || !root.isConnected) return false;
+
+      for (let i = this.dynamicRoots.length - 1; i >= 0; i -= 1) {
+        const existing = this.dynamicRoots[i];
+        if (existing === root) return false;
+        const existingContainsRoot =
+          typeof existing.contains === 'function' && existing.contains(root);
+        if (existingContainsRoot) return false;
+        const rootContainsExisting =
+          typeof root.contains === 'function' && root.contains(existing);
+        if (rootContainsExisting) this.dynamicRoots.splice(i, 1);
+      }
+
+      this.dynamicRoots.push(root);
+      if (this.dynamicRoots.length > LIMITS.PAGE_DYNAMIC_MAX_ROOTS) {
+        this.dynamicRoots.splice(0, this.dynamicRoots.length - LIMITS.PAGE_DYNAMIC_MAX_ROOTS);
+      }
+      return true;
+    }
+
+    scheduleDynamic(delay) {
+      if (this.dynamicTimer) clearTimeout(this.dynamicTimer);
+      this.dynamicTimer = setTimeout(
+        () => {
+          this.dynamicTimer = null;
+          this.translateDynamic();
+        },
+        Number.isInteger(delay) ? delay : 400
+      );
+    }
+
+    /**
+     * 翻译动态新增内容
+     *
+     * 只扫描**发生变化的子树**，不再全文重扫：
+     * 旧实现是 `collect(document.body, { maxUnits: remaining })`，而沉浸式下原地替换不留标记，
+     * 已翻译的段落会被重新收集并占满 maxUnits 窗口 —— 新内容通常在页面底部，
+     * 于是永远轮不到、永远不翻译。这是"有时候动态内容不翻译"的主因。
+     */
     async translateDynamic() {
-      if (this.status !== STATUS.DONE && this.status !== STATUS.PAUSED) return;
+      if (!this.dynamicRoots.length) return;
+
+      // 主流程还在跑：保留根节点，等 finish() 之后再处理（旧实现直接 return 且不重试，内容就此丢失）
+      if (this.status !== STATUS.DONE && this.status !== STATUS.PAUSED) {
+        this.dynamicPending = true;
+        return;
+      }
+
       const remaining = LIMITS.PAGE_DYNAMIC_MAX_UNITS - this.stats.dynamicUnits;
-      if (remaining <= 0) return;
+      if (remaining <= 0) {
+        this.dynamicRoots.length = 0;
+        this.dynamicPending = false;
+        if (this.note !== 'dynamic-budget') {
+          this.note = 'dynamic-budget';
+          console.info('[CLT] 动态内容已达上限，后续新增内容不再翻译');
+        }
+        return;
+      }
+
+      const roots = this.dynamicRoots.splice(0, this.dynamicRoots.length);
+      this.dynamicPending = false;
 
       if (!this.controller || this.controller.signal.aborted) {
         this.controller = new AbortController();
       }
 
-      // 必须带上当前模式：漏传会退回 collector 的默认值 bilingual，
-      // 于是沉浸式页面里新插入的内容仍然冒出 .clt-tr 块（节点混搭）。
-      const collected = CLT.pageCollector.collect(document.body, {
-        maxUnits: remaining,
-        maxChars: 20000,
-        mode: this.mode
+      const collectedUnits = [];
+      for (const root of roots) {
+        if (!root || !root.isConnected) continue;
+        if (CLT.domRules.shouldSkipElement(root)) continue;
+
+        const collected = CLT.pageCollector.collect(root, {
+          maxUnits: remaining - collectedUnits.length,
+          maxChars: 20000,
+          // 必须带上当前模式：漏传会退回 collector 的默认值 bilingual，
+          // 于是沉浸式页面里新插入的内容仍然冒出 .clt-tr 块（节点混搭）。
+          mode: this.mode
+        });
+        collectedUnits.push(...collected.units);
+        if (collectedUnits.length >= remaining) break;
+      }
+
+      const fresh = collectedUnits.filter((unit) => {
+        if (unit.mode === 'inplace') return !this.replacedTexts.has(unit.node);
+        return !(unit.el && unit.el.hasAttribute('data-clt-state'));
       });
-      const fresh = collected.units.filter(
-        (unit) => !(unit.el && unit.el.hasAttribute('data-clt-state'))
-      );
       if (!fresh.length) return;
 
       if (this.cacheEnabled) await this.prefetchCache(fresh);
 
+      let handled = 0;
       for (const unit of fresh) {
         if (!this.controller || this.controller.signal.aborted) return;
+        if (handled >= remaining) break;
+
+        const skippedBefore = this.stats.skipped;
         try {
           await this.translateUnit(unit, this.runToken);
         } catch (err) {
           return;
         }
-        this.stats.dynamicUnits += 1;
-        this.total += 1;
-        this.processed += 1;
+
+        // 只统计真正处理过的单元：被跳过的（已翻译/同语言）不该消耗动态预算
+        if (this.stats.skipped === skippedBefore) {
+          handled += 1;
+          this.stats.dynamicUnits += 1;
+          this.total += 1;
+          this.processed += 1;
+        }
         await yieldToMain();
       }
     }

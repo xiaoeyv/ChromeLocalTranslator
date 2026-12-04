@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **动态内容"有时候"不翻译**，四个独立成因一并修掉：
+  1. **全文重扫 + 预算窗口被旧内容吃光**（主因）：旧实现每次变更都 `collect(document.body, { maxUnits: remaining })`，而沉浸式原地替换**不留任何标记**，已翻译段落会被重新收集并占满窗口——新内容通常在页面底部，永远轮不到。改为**只扫描变更子树**（`dynamicRoots` 队列，含祖先/后代去重与数量上限）。
+  2. **主流程运行期间的新增被丢弃**：`translateDynamic()` 在 `status !== done/paused` 时直接 `return` 且不重试。改为挂起（`dynamicPending`），由 `finish()` 结束后补翻。
+  3. **只追加文本节点的更新被忽略**：旧实现 `if (node.nodeType !== 1) continue`，而框架常用 `el.textContent = '...'` 更新内容（addedNodes 里只有 Text）。现在文本节点会取其 `parentElement` 作为变更根。
+  4. **动态预算被空转消耗**：被跳过（已翻译/同语言）的单元也会 `dynamicUnits += 1`，200 次配额被 no-op 吃光。改为只统计真正处理过的单元；配额耗尽时置 `note = 'dynamic-budget'` 并打日志，不再静默。
+
 - **沉浸式模式下动态新增内容仍按双语插入**：`translateDynamic()` 调用 collector 时没有传 `mode`，collector 回落到默认的 `bilingual`，于是首屏是沉浸式、后续滚动加载出来的内容却冒出 `.clt-tr` 块——同一页出现两种渲染形态。
   改为透传 `this.mode`；顺带把 `fresh` 过滤里的 `unit.el` 加上空值保护（原地替换单元的 `el` 理论上可能为空，缺保护会在动态路径抛错中断）。
 

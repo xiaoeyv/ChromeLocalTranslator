@@ -129,6 +129,8 @@
     PAGE_CHUNK_CHARS: 900,
     /** 动态内容累计翻译上限 */
     PAGE_DYNAMIC_MAX_UNITS: 200,
+    /** 动态内容待处理根节点队列上限（防止高频变更把队列撑爆） */
+    PAGE_DYNAMIC_MAX_ROOTS: 60,
     /** 每处理多少个单元让出一次主线程 */
     PAGE_YIELD_EVERY: 6,
     /** 页内译文记忆条数上限（跨会话缓存由 IndexedDB 承担） */
