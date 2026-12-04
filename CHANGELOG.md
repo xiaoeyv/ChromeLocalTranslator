@@ -2,7 +2,9 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，版本号遵循语义化版本。
 
-## [Unreleased]
+## [1.0.2] — 2026-12-04
+
+本次发布的主题是**「动态内容」**：1.0.1 里沉浸式模式在懒加载/无限滚动页面上会"漏翻"或"退化成双语"，本次把动态补翻这条链路上的四个缺陷一次修完。
 
 ### Fixed
 
@@ -131,5 +133,6 @@
 - 无痕模式不支持。
 - 已翻译页面再次翻译会先恢复再重译（幂等，但有重建开销）。
 
+[1.0.2]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.2
 [1.0.1]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.1
 [1.0.0]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.0

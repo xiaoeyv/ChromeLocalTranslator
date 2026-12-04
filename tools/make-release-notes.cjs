@@ -11,7 +11,9 @@ const crypto = require('crypto');
 const ROOT = path.resolve(__dirname, '..');
 
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-const version = manifest.version;
+// 允许 `node tools/make-release-notes.cjs 1.0.1` 重新生成历史版本的说明
+const requested = process.argv[2];
+const version = requested && /^\d+\.\d+\.\d+$/.test(requested) ? requested : manifest.version;
 const zipName = `ChromeLocalTranslator-${version}.zip`;
 const zipPath = path.join(ROOT, 'dist', zipName);
 
@@ -27,7 +29,8 @@ if (start < 0) {
   process.exit(1);
 }
 
-// 截取 "## [x.y.z]" 到下一个版本链接定义之间的内容
+// 截取目标版本段落：遇到「下一个版本标题」或「文件末尾的版本链接定义」就停。
+// 只认链接定义是不够的——那样会把后面所有历史版本的段落一起吞进来。
 const body = changelog
   .slice(start)
   .split('\n')
@@ -35,6 +38,8 @@ const body = changelog
     (acc, line) => {
       if (acc.done) return acc;
       if (/^\[\d+\.\d+\.\d+\]:/.test(line)) return { lines: acc.lines, done: true };
+      // 已经吃过标题行之后，再遇到任何 "## [x.y.z]" 就是下一个版本了
+      if (acc.lines.length > 0 && /^##\s*\[/.test(line)) return { lines: acc.lines, done: true };
       return { lines: acc.lines.concat(line), done: false };
     },
     { lines: [], done: false }
@@ -73,7 +78,7 @@ const footer = [
   '',
   `- 文件：\`${zipName}\`（${sizeKb} KB，manifest.json 位于 ZIP 根目录）`,
   `- SHA-256：\`${sha256}\``,
-  '- 自检：6 套无浏览器测试共 251 项 + 发布审计 12 项，全部通过',
+  '- 自检：6 套无浏览器测试 + 发布审计（权限 / 隐私 / 危险 API / 资源完整性）全部通过，CI 在每次 push 与 PR 运行同一套',
   '',
   '## 已知限制',
   '',
