@@ -957,6 +957,55 @@ function hasTranslationAfter(element) {
   translator.restore();
   check('切换后仍能完整恢复原文', switchPara.textContent === 'Switch mode paragraph in English.', switchPara.textContent);
 
+  /* 7.19 动态新增内容必须沿用当前模式（回归：沉浸式下曾仍插双语节点） */
+  resetPage();
+  const dynBase = new FakeElement('p', { text: 'Base paragraph that is present at start.' });
+  document.body.appendChild(dynBase);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive' });
+  await waitIdle(translator);
+  check(
+    '沉浸式首屏已就地替换（前置条件）',
+    dynBase.textContent === '译:Base paragraph that is present at start.',
+    dynBase.textContent
+  );
+
+  const dynAdded = new FakeElement('p', { text: 'Dynamically added paragraph.' });
+  document.body.appendChild(dynAdded);
+  await translator.translateDynamic();
+
+  check(
+    '沉浸式下动态新增内容是就地替换',
+    dynAdded.textContent === '译:Dynamically added paragraph.',
+    dynAdded.textContent
+  );
+  check(
+    '沉浸式下动态内容不插入任何双语节点',
+    document.querySelectorAll('[data-clt]').length === 0,
+    document.querySelectorAll('[data-clt]').length
+  );
+
+  /* 对照组：双语模式下动态内容仍插节点（防止"一刀切"改坏原行为） */
+  resetPage();
+  const dynBase2 = new FakeElement('p', { text: 'Base paragraph that is present at start.' });
+  document.body.appendChild(dynBase2);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
+  await waitIdle(translator);
+
+  const dynAdded2 = new FakeElement('p', { text: 'Dynamically added paragraph.' });
+  document.body.appendChild(dynAdded2);
+  await translator.translateDynamic();
+
+  check('对照：双语模式下动态内容仍插双语节点', hasTranslationAfter(dynAdded2));
+  check(
+    '对照：双语模式下动态内容保留原文',
+    dynAdded2.textContent === 'Dynamically added paragraph.',
+    dynAdded2.textContent
+  );
+
   /* 7b. 空转防御：收集到单元却一段没处理 */
   const guard = new CLT.content.PageTranslator();
   guard.total = 23;

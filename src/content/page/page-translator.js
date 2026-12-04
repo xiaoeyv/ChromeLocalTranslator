@@ -761,11 +761,16 @@
         this.controller = new AbortController();
       }
 
+      // 必须带上当前模式：漏传会退回 collector 的默认值 bilingual，
+      // 于是沉浸式页面里新插入的内容仍然冒出 .clt-tr 块（节点混搭）。
       const collected = CLT.pageCollector.collect(document.body, {
         maxUnits: remaining,
-        maxChars: 20000
+        maxChars: 20000,
+        mode: this.mode
       });
-      const fresh = collected.units.filter((unit) => !unit.el.hasAttribute('data-clt-state'));
+      const fresh = collected.units.filter(
+        (unit) => !(unit.el && unit.el.hasAttribute('data-clt-state'))
+      );
       if (!fresh.length) return;
 
       if (this.cacheEnabled) await this.prefetchCache(fresh);

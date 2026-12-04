@@ -14,11 +14,11 @@ node tools/smoke-engine.cjs           # 56 项
 node tools/smoke-sw.cjs               # 23 项
 node tools/smoke-card.cjs             # 13 项
 node tools/smoke-page.cjs             # 115 项
-node tools/smoke-page-translator.cjs  # 124 项
+node tools/smoke-page-translator.cjs  # 129 项
 node tools/smoke-cache.cjs            # 23 项
 ```
 
-合计 **354 项**自动化断言（不含审计的 13 项静态检查）。
+合计 **359 项**自动化断言（不含审计的 13 项静态检查）。
 
 | 脚本 | 覆盖的关键行为 |
 |---|---|
