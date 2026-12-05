@@ -36,6 +36,8 @@
   const URL_LIKE = /^(https?:\/\/|ftp:\/\/|www\.)\S+$/i;
   const EMAIL_LIKE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   const VERSION_LIKE = /^v?\d+(\.\d+){1,3}([-+][\w.]+)?$/i;
+  /** 电商价格（Tokopedia: "Rp 129.000"）：含字母但翻了没有意义，白送模型请求 */
+  const PRICE_LIKE = /^(?:Rp|IDR|\$|€|£|¥|USD)\s?[\d.,]+(?:\s?(?:,-|off|diskon|promo))?$/i;
   const HASH_LIKE = /^[0-9a-f]{7,64}$/i;
   const PATH_LIKE = /^(\/|\.\/|\.\.\/|~\/|[A-Za-z]:\\)[\w\-./\\]*$/;
   const HAS_LETTER = /\p{L}/u;
@@ -58,6 +60,17 @@
    * 单个 token、含分隔符且无空格：这类是标识符而不是自然语言，翻译只会更糟
    */
   const IDENTIFIER_LIKE = /^[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)+$/;
+
+  /**
+   * 日期格式模板：DD/MM/YYYY、yyyy-mm-dd、jj/mm/aaaa 等。
+   * 这类 placeholder 含字母但没有任何可翻译语义，单独拦掉，避免无意义模型调用。
+   */
+  const DATE_TEMPLATE_LIKE =
+    /^(?:(?:dd+|mm+|yy+|yyyy+|jj+|aa+|d{1,2}|m{1,2}|y{2,4})(?:[\/.\-\s]+|$))+$/i;
+
+  function isDateFormatTemplate(raw) {
+    return typeof raw === 'string' && DATE_TEMPLATE_LIKE.test(raw.trim());
+  }
 
   /** @returns {string|null} 命中的跳过原因，null 表示可翻译 */
   function getSkipReason(element) {
@@ -89,10 +102,12 @@
     if (URL_LIKE.test(text)) return 'url';
     if (EMAIL_LIKE.test(text)) return 'email';
     if (VERSION_LIKE.test(text)) return 'version';
+    if (PRICE_LIKE.test(text)) return 'price';
     if (HASH_LIKE.test(text)) return 'hash';
     if (PATH_LIKE.test(text)) return 'path';
     if (FILE_LIKE.test(text)) return 'filename';
     if (IDENTIFIER_LIKE.test(text)) return 'identifier';
+    if (isDateFormatTemplate(text)) return 'date-template';
     return null;
   }
 
@@ -178,6 +193,14 @@
         out += node.nodeValue || '';
         return;
       }
+      // ShadowRoot / DocumentFragment：自身没有标签，但子文本属于这个块
+      if (node.nodeType === 11) {
+        const shadowChildren = node.childNodes || [];
+        for (let i = 0; i < shadowChildren.length; i += 1) walk(shadowChildren[i]);
+        return;
+      }
+      // 与 harvester 保持一致：open shadow root 内的正文也算这个块的文本
+      if (node.shadowRoot) walk(node.shadowRoot);
       if (node.nodeType !== 1) return;
       if (node.tagName === 'BR') {
         out += '\n';
@@ -351,26 +374,32 @@
     return 'sibling';
   }
 
-  /** 标签 / 属性层面的跳过判定（不含可见性检查，那一步单独做，因为它会触发布局） */
-  function shouldSkipElement(element) {
+  /**
+   * 属性层面的跳过判定：不含 SKIP_TAGS，也不做可见性检查。
+   * placeholder 收集要复用这套规则，但 INPUT/TEXTAREA 标签本身不能作为跳过理由。
+   */
+  function shouldSkipAttributes(element) {
     if (!element || element.nodeType !== 1) return 'not-element';
-
-    const tag = element.tagName;
-    if (SKIP_TAGS.has(tag)) return `tag:${tag.toLowerCase()}`;
     if (element.hasAttribute('data-clt') || element.hasAttribute('data-clt-state')) return 'ours';
     if (element.getAttribute('translate') === 'no') return 'translate=no';
     if (element.classList && element.classList.contains('notranslate')) return 'notranslate';
     if (element.isContentEditable) return 'editable';
     if (element.getAttribute('aria-hidden') === 'true') return 'aria-hidden';
     if (element.hidden) return 'hidden';
-
-    // popover/tooltip 是浮层 UI，不该出现在双语对照里
     if (element.hasAttribute('popover')) return 'popover';
 
     const className = typeof element.className === 'string' ? element.className : '';
     if (className && SKIP_CLASS_RE.test(className)) return 'ui-class';
-
     return null;
+  }
+
+  /** 标签 / 属性层面的跳过判定（不含可见性检查，那一步单独做，因为它会触发布局） */
+  function shouldSkipElement(element) {
+    if (!element || element.nodeType !== 1) return 'not-element';
+
+    const tag = element.tagName;
+    if (SKIP_TAGS.has(tag)) return `tag:${tag.toLowerCase()}`;
+    return shouldSkipAttributes(element);
   }
 
   /**
@@ -454,7 +483,44 @@
     return 'block';
   }
 
+  /**
+   * 收集 document + 所有 open shadow root（closed root 浏览器不给访问，只能放弃）。
+   * 恢复原文 / 样式清理必须跨 shadow 边界，否则组件库内部的 .clt-tr 会残留。
+   */
+  function allRenderRoots(root) {
+    const out = [];
+    const start = root || (typeof document !== 'undefined' ? document : null);
+    if (!start) return out;
+    out.push(start);
+
+    const visit = (element) => {
+      const children = element.children || [];
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i];
+        if (child && child.shadowRoot && out.indexOf(child.shadowRoot) === -1) out.push(child.shadowRoot);
+        visit(child);
+      }
+    };
+    visit(start);
+    // 有些 DOM 桩的 document 没有 children，用 documentElement 再兜一次
+    if (start.documentElement && start.documentElement !== start) visit(start.documentElement);
+    return out;
+  }
+
+  /** 跨 shadow root 的 querySelectorAll（只读，不改变节点） */
+  function queryAllDeep(root, selector) {
+    const out = [];
+    for (const renderRoot of allRenderRoots(root)) {
+      if (typeof renderRoot.querySelectorAll !== 'function') continue;
+      const found = renderRoot.querySelectorAll(selector);
+      for (let i = 0; i < found.length; i += 1) out.push(found[i]);
+    }
+    return out;
+  }
+
   CLT.domRules = Object.freeze({
+    allRenderRoots,
+    queryAllDeep,
     SKIP_SELECTOR,
     SKIP_TAGS,
     TEXT_SKIP_TAGS,
@@ -466,6 +532,7 @@
     BLOCK_DESC_SELECTOR,
     getSkipReason,
     classifyText,
+    isDateFormatTemplate,
     isTranslatableText,
     isBlockLevel,
     insertMode,
@@ -479,6 +546,7 @@
     normalizeText,
     textOfBlock,
     splitForTranslation,
-    shouldSkipElement
+    shouldSkipElement,
+    shouldSkipAttributes
   });
 })();

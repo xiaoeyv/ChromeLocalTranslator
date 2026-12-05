@@ -136,6 +136,27 @@ class FakeElement {
     return [{ width: 100, height: 20 }];
   }
 
+  /** 支持 [attr] / [attr="value"] / .class（ShadowRoot 也复用这套桩） */
+  querySelectorAll(selector) {
+    const attrMatch = selector.match(/^\[([\w-]+)(?:="([^"]*)")?\]$/);
+    if (attrMatch) {
+      const [, name, value] = attrMatch;
+      return this.find((node) => {
+        if (!node.hasAttribute(name)) return false;
+        return value === undefined ? true : node.getAttribute(name) === value;
+      }, []);
+    }
+    const classMatch = selector.match(/^\.([\w-]+)$/);
+    if (classMatch) {
+      const wanted = classMatch[1];
+      return this.find(
+        (node) => typeof node.className === 'string' && node.className.split(/\s+/).includes(wanted),
+        []
+      );
+    }
+    return [];
+  }
+
   /** 只支持"逗号分隔的标签名"选择器 */
   querySelector(selector) {
     const tags = new Set(selector.split(',').map((part) => part.trim().toUpperCase()));
@@ -228,6 +249,7 @@ const sandbox = {
   JSON,
   Array,
   Set,
+  WeakMap,
   RegExp,
   Promise,
   setTimeout,
@@ -254,6 +276,7 @@ vm.createContext(sandbox);
 for (const file of [
   'src/shared/constants.js',
   'src/content/engine/lang.js',
+  'src/content/engine/api.js',
   'src/content/engine/errors.js',
   'src/content/engine/queue.js',
   'src/content/engine/detector.js',
@@ -1099,6 +1122,314 @@ function hasTranslationAfter(element) {
     '配额紧张时新内容仍被翻译（不再被整页旧内容挤掉）',
     lastPara.textContent === '译:Brand new lazy loaded paragraph.',
     lastPara.textContent
+  );
+
+  /* 8.1 分批调度：25 段按 20 个节点切批，参数来自 LIMITS */
+  resetPage();
+  const OriginalLimitedQueue = CLT.queues.LimitedQueue;
+  const queueOptions = [];
+  let queueRunCalls = 0;
+  CLT.queues.LimitedQueue = class extends OriginalLimitedQueue {
+    constructor(options) {
+      super(options);
+      queueOptions.push({ ...options });
+    }
+    run(taskFactory, options) {
+      queueRunCalls += 1;
+      return super.run(taskFactory, options);
+    }
+  };
+  for (let i = 0; i < 25; i += 1) {
+    document.body.appendChild(new FakeElement('p', { text: `Batch paragraph number ${i} in English.` }));
+  }
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator, 5000);
+  const batchSnap = translator.snapshot();
+  check(
+    '批次队列只创建一次，并发与超时来自 LIMITS',
+    queueOptions.length === 1 &&
+      queueOptions[0].concurrency === CLT.LIMITS.PAGE_BATCH_CONCURRENCY &&
+      queueOptions[0].defaultTimeoutMs === CLT.LIMITS.PAGE_BATCH_TIMEOUT_MS,
+    queueOptions
+  );
+  check('25 段切成 2 批（20 + 5）', queueRunCalls === 2, queueRunCalls);
+  check('分批后 25 段全部处理', batchSnap.progress.done === 25 && batchSnap.stats.translated === 25, batchSnap.progress);
+  CLT.queues.LimitedQueue = OriginalLimitedQueue;
+
+  /* 8.2 Shadow DOM：组件内部段落也要收集、翻译、恢复 */
+  resetPage();
+  const shadowHost = new FakeElement('div');
+  const shadowRoot = new FakeElement('div');
+  shadowRoot.appendChild(new FakeElement('p', { text: 'Shadow paragraph inside a component.' }));
+  shadowHost.shadowRoot = shadowRoot;
+  document.body.appendChild(shadowHost);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  check(
+    'Shadow DOM 内段落被翻译',
+    shadowRoot.find((node) => node.hasAttribute('data-clt'), []).length === 1,
+    shadowRoot.textContent
+  );
+  translator.restore();
+  check(
+    'restore 跨 Shadow DOM 清理译文',
+    shadowRoot.find((node) => node.hasAttribute('data-clt'), []).length === 0,
+    shadowRoot.textContent
+  );
+
+  /* 8.3 start 不再被慢检测卡住：首份快照立刻是 running */
+  resetPage();
+  makePage();
+  const originalResolveSource = CLT.detector.resolveSource;
+  CLT.detector.resolveSource = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    return { ok: true, data: { lang: 'en', confidence: 0.9 } };
+  };
+  const startedAt = Date.now();
+  translator = new CLT.content.PageTranslator();
+  const earlySnap = await translator.start({ source: 'auto', target: 'zh-Hans', dynamic: false });
+  const startElapsed = Date.now() - startedAt;
+  check(
+    '慢检测下 start 仍在 50ms 内返回 running',
+    startElapsed < 50 && earlySnap.data.status === 'running',
+    { startElapsed, status: earlySnap.data.status }
+  );
+  await waitIdle(translator, 3000);
+  CLT.detector.resolveSource = originalResolveSource;
+
+  /* 8.4 诊断打点：collect/resolve/batch/apply/finish 全链路可见 */
+  resetPage();
+  makePage();
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  const diagSnap = translator.snapshot();
+  check(
+    '诊断覆盖四个卡点',
+    ['collect', 'resolve', 'batch', 'apply', 'finish'].every((key) => diagSnap.diag[key]),
+    Object.keys(diagSnap.diag)
+  );
+  check(
+    '诊断出口写入 html[data-clt-diag]（控制台一行可读）',
+    !!document.documentElement.getAttribute('data-clt-diag')
+  );
+
+  /* 8.5 全跳过 / 未落地 / 批次失败都要显式标记 */
+  const skipProbe = new CLT.content.PageTranslator();
+  skipProbe.total = 3;
+  skipProbe.processed = 3;
+  skipProbe.stats.skipped = 3;
+  skipProbe.finish();
+  check('全段落跳过 → note=all-skipped', skipProbe.snapshot().note === 'all-skipped', skipProbe.snapshot().note);
+
+  const detached = new FakeElement('p', { text: 'Detached paragraph text.' });
+  const applyProbe = new CLT.content.PageTranslator();
+  const applied = applyProbe.applyTranslation({ mode: 'block', el: detached, id: 'x' }, '译文');
+  check(
+    '节点失效时 apply 返回 false 并计入未落地',
+    applied === false && applyProbe.stats.applySkipped === 1,
+    applyProbe.stats
+  );
+
+  const batchProbe = new CLT.content.PageTranslator();
+  batchProbe.status = 'running';
+  batchProbe.runToken = 1;
+  batchProbe.controller = new AbortController();
+  batchProbe.onBatchError([{ id: 'b' }], { done: 0 }, { code: 'E_TIMEOUT', message: 'timeout' }, 1, 0);
+  const batchErrSnap = batchProbe.snapshot();
+  check(
+    '批次失败计数且诊断保留错误码',
+    batchErrSnap.stats.batchFailures === 1 &&
+      batchErrSnap.diag['batch-error'] &&
+      batchErrSnap.diag['batch-error'].code === 'E_TIMEOUT',
+    batchErrSnap.diag
+  );
+
+  /* 8.6 SPA 换掉 Text 节点：按原文重新绑定后仍能写入 */
+  resetPage();
+  const rebindHost = new FakeElement('div');
+  const liveText = makeTextNode('Rebind me please.', rebindHost);
+  rebindHost.appendChild(liveText);
+  document.body.appendChild(rebindHost);
+  const staleText = makeTextNode('Rebind me please.', null);
+  const rebindUnit = { mode: 'inplace', node: staleText, el: rebindHost, text: 'Rebind me please.', id: 'r' };
+  const rebindProbe = new CLT.content.PageTranslator();
+  check(
+    '失效节点按原文在同一父元素内重新绑定',
+    rebindProbe.canReplaceInPlace(rebindUnit) === true && rebindUnit.node === liveText,
+    rebindUnit.node === liveText
+  );
+
+  /* 8.7 Tokopedia 式卡片：正文在 a/span 叶子节点，外层含块级子元素 */
+  resetPage();
+  const productCard = new FakeElement('div');
+  productCard.appendChild(new FakeElement('div', { text: 'Diskon' }));
+  const productLink = new FakeElement('a');
+  const productTitle = new FakeElement('span', { text: 'Sepatu pria original murah' });
+  productLink.appendChild(productTitle);
+  productCard.appendChild(productLink);
+  document.body.appendChild(productCard);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'id', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  const productSnap = translator.snapshot();
+  check(
+    '叶子 span 里的商品标题被收集并翻译',
+    productTitle.textContent === '译:Sepatu pria original murah',
+    productTitle.textContent
+  );
+  check('收集诊断区分 block/inplace', productSnap.diag.collect.inplace >= 1 && productSnap.diag.collect.units >= 2, productSnap.diag.collect);
+  check('印尼电商价格不作为翻译单元', CLT.domRules.classifyText('Rp 129.000') === 'price');
+
+  /* 8.8 <main> 内的正文必须照常翻译（回归：排除"MAIN 不翻译"的猜测） */
+  resetPage();
+  const mainRegion = new FakeElement('main');
+  const mainPara = new FakeElement('p', { text: 'Paragraph inside the main landmark.' });
+  mainRegion.appendChild(mainPara);
+  document.body.appendChild(mainRegion);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  check('main 内段落被收集并翻译', hasTranslationAfter(mainPara), mainPara.nextElementSibling && mainPara.nextElementSibling.textContent);
+  check('main 本身不产生多余译文节点', document.querySelectorAll('[data-clt="tr"]').length === 1, document.querySelectorAll('[data-clt="tr"]').length);
+
+  /* 8.10 常规 collect 为 0 时启用文本节点兜底，不再报 no-units */
+  resetPage();
+  document.body.appendChild(new FakeElement('p', { text: 'Fallback paragraph with real text.' }));
+  const originalCollector = CLT.pageCollector;
+  CLT.pageCollector = Object.assign({}, originalCollector, {
+    collect: () => ({
+      units: [],
+      chars: 0,
+      truncated: false,
+      skips: { blockedAncestor: 0, hidden: 1, noText: 0, budget: 0 }
+    })
+  });
+  translator = new CLT.content.PageTranslator();
+  const fallbackStarted = await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  check('兜底收集后不再 no-units', fallbackStarted.data.note !== 'no-units' && translator.snapshot().progress.total === 1, fallbackStarted.data);
+  check('诊断标记 fallbackUsed 与跳过原因', translator.snapshot().diag.collect.fallbackUsed === true && !!translator.snapshot().diag.collect.skips, translator.snapshot().diag.collect);
+  CLT.pageCollector = originalCollector;
+
+  /* 8.9 源语言判定改为 HTML lang，不再读置信度 */
+  const sampleProbe = new CLT.content.PageTranslator();
+  const longIndonesian = 'Tokopedia merupakan salah satu situs jual beli online di Indonesia. '.repeat(4);
+  sampleProbe.units = [
+    { text: 'Download Tokopedia App', chars: 22 },
+    { text: longIndonesian, chars: longIndonesian.length }
+  ];
+  check('取样优先长正文而非英文导航词', sampleProbe.sampleText('zh-Hans').startsWith('Tokopedia'));
+
+  const originalDetector = CLT.detector;
+  const originalHtmlLang = document.documentElement.getAttribute('lang');
+  CLT.detector = {
+    resolveSource: async () => {
+      throw new Error('HTML lang 存在时不应调用检测器');
+    },
+    dispose: async () => true
+  };
+  document.documentElement.setAttribute('lang', 'id-ID');
+
+  resetPage();
+  document.body.appendChild(new FakeElement('p', { text: 'Tokopedia merupakan situs jual beli online.' }));
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'auto', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  const htmlLangSnap = translator.snapshot();
+  check('页面级源语言来自 html lang', htmlLangSnap.pair.src === 'id', htmlLangSnap.pair);
+  check('诊断策略为 html-lang', htmlLangSnap.diag.resolve.strategy === 'html-lang', htmlLangSnap.diag.resolve);
+
+  const overrideEl = new FakeElement('p', { text: 'English paragraph with its own lang.' });
+  overrideEl.setAttribute('lang', 'en-US');
+  const unitProbe = new CLT.content.PageTranslator();
+  unitProbe.pairInfo = { src: 'id', tgt: 'zh-Hans' };
+  unitProbe.enginePair = { source: 'id', target: 'zh-Hans' };
+  unitProbe.autoSource = true;
+  const unitSource = await unitProbe.resolveUnitSource({
+    text: 'English paragraph with its own lang.',
+    el: overrideEl
+  });
+  check('单元 lang 覆盖页面 lang', unitSource === 'en', unitSource);
+  check('单元 lang 计入逐段识别统计', unitProbe.stats.unitDetected === 1, unitProbe.stats);
+
+  const manualProbe = new CLT.content.PageTranslator();
+  manualProbe.pairInfo = { src: 'en', tgt: 'zh-Hans' };
+  manualProbe.enginePair = { source: 'en', target: 'zh-Hans' };
+  manualProbe.autoSource = false;
+  const manualSource = await manualProbe.resolveUnitSource({ text: 'Tokopedia merupakan situs jual beli online.' });
+  check('手动指定源语言时不按 lang 覆盖', manualSource === 'en', manualSource);
+
+  CLT.detector = originalDetector;
+  if (originalHtmlLang === null) document.documentElement.removeAttribute('lang');
+  else document.documentElement.setAttribute('lang', originalHtmlLang);
+
+  /* 8.11 input/textarea placeholder 翻译与恢复 */
+  resetPage();
+  const searchInput = new FakeElement('input');
+  searchInput.setAttribute('placeholder', 'Cari produk di Tokopedia');
+  const noteArea = new FakeElement('textarea');
+  noteArea.setAttribute('placeholder', 'Masukan nomor telepon');
+  const passwordInput = new FakeElement('input');
+  passwordInput.setAttribute('type', 'password');
+  passwordInput.setAttribute('placeholder', 'Kata sandi rahasia');
+  const numericInput = new FakeElement('input');
+  numericInput.setAttribute('placeholder', '12345678');
+  const dateInput = new FakeElement('input');
+  dateInput.setAttribute('placeholder', 'DD/MM/YYYY');
+  const emptyInput = new FakeElement('input');
+  emptyInput.setAttribute('placeholder', '   ');
+  for (const element of [searchInput, noteArea, passwordInput, numericInput, dateInput, emptyInput]) {
+    document.body.appendChild(element);
+  }
+
+  check('日期模板被分类为 date-template', CLT.domRules.classifyText('DD/MM/YYYY') === 'date-template');
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false });
+  await waitIdle(translator);
+  const placeholderSnap = translator.snapshot();
+  check('只收集有效 placeholder（密码/数字/日期模板/空白被忽略）', placeholderSnap.progress.total === 2, placeholderSnap.progress);
+  check(
+    'input placeholder 翻译成功',
+    searchInput.getAttribute('placeholder') === '译:Cari produk di Tokopedia',
+    searchInput.getAttribute('placeholder')
+  );
+  check(
+    'textarea placeholder 翻译成功',
+    noteArea.getAttribute('placeholder') === '译:Masukan nomor telepon',
+    noteArea.getAttribute('placeholder')
+  );
+  check('placeholder 翻译单独计数', placeholderSnap.stats.placeholder === 2 && placeholderSnap.diag.apply.placeholder === 2, placeholderSnap.stats);
+  check('密码框 placeholder 未被改动', passwordInput.getAttribute('placeholder') === 'Kata sandi rahasia');
+
+  // 框架把 placeholder 写回原文时，onMutations 只贴回我们翻译过的属性
+  searchInput.setAttribute('placeholder', 'Cari produk di Tokopedia');
+  translator.onMutations([{ type: 'attributes', target: searchInput, attributeName: 'placeholder' }]);
+  check(
+    '属性覆写为原文时自动贴回译文',
+    searchInput.getAttribute('placeholder') === '译:Cari produk di Tokopedia',
+    searchInput.getAttribute('placeholder')
+  );
+  searchInput.setAttribute('placeholder', 'Cari produk versi baru');
+  translator.onMutations([{ type: 'attributes', target: searchInput, attributeName: 'placeholder' }]);
+  check(
+    '页面写入新 placeholder 时不被覆盖',
+    searchInput.getAttribute('placeholder') === 'Cari produk versi baru',
+    searchInput.getAttribute('placeholder')
+  );
+
+  translator.restore();
+  check(
+    'restore 还原 placeholder 原文',
+    noteArea.getAttribute('placeholder') === 'Masukan nomor telepon' &&
+      searchInput.getAttribute('placeholder') === 'Cari produk versi baru',
+    { search: searchInput.getAttribute('placeholder'), note: noteArea.getAttribute('placeholder') }
   );
 
   /* 7b. 空转防御：收集到单元却一段没处理 */

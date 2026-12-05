@@ -91,6 +91,8 @@ dictionary TranslatorTranslateOptions { AbortSignal signal; };
 > **推论 1（重要）**：`availability()` **不能当作"模型是否已下载"的硬门禁**。隐私策略可能把已下载的语言对报成 `downloadable`，而 `downloadable` 时 `create()` 又可能需要用户激活。正确姿势：**先尝试 `create()`，用 `NotAllowedError` 判定"需要用户手势"，再引导到扩展页面完成下载**。
 >
 > **推论 2**：语言列表里是 `zh` 和 `zh-Hant`，**没有 `zh-Hans`**。UI 默认目标语言用"简体中文"，内部需规范化 `zh-Hans → zh`、`zh-Hant → zh-Hant`，同时保留用户可见语义。
+>
+> **推论 3（版本适配）**：官方 138+ 稳定 API 是全局 `Translator` / `LanguageDetector`；138 之前是 `window.ai.translator` / `window.ai.languageDetector` 实验通道（`capabilities()` / `canTranslate()`）。`src/content/engine/api.js` 是唯一允许接触两种底层形态的抽象层，向上暴露统一的 availability / create / translate / detect / destroy 接口；上层业务严禁直接访问底层命名空间。发布审计只允许 `api.js` 引用旧版命名空间。Chrome 138 起 `QuotaExceededError` 从「带 name 的 DOMException」升级为 DOMException 派生接口，抽象层同时识别两种形态。抽象层还归一化三类真实差异：语言标签/方向（`languageTagCandidates`、`languageAvailable` 参数顺序兜底）、流式块（增量片段与累积全量统一为增量输出）、检测器字段（`language/lang/locale` + `confidence/score/probability`，按置信度重排）。
 
 ### 1.3 Language Detector API
 
@@ -387,7 +389,7 @@ type Settings = {
 
 | code | 触发条件 | 用户可见文案方向 | retryable |
 |---|---|---|---|
-| `E_UNSUPPORTED` | 无 `Translator` 全局（浏览器不支持 / 非桌面端） | 需 Chrome 138+ 桌面版 | ✗ |
+| `E_UNSUPPORTED` | 现代/旧版 API 通道都不可用 | 需 Chrome 128+ 桌面版（138+ 原生 API） | ✗ |
 | `E_INSECURE_CONTEXT` | 页面为 http:// | 该页面不支持本地翻译 | ✗ |
 | `E_PAIR_UNAVAILABLE` | `availability() === 'unavailable'` | 该语言对不支持 | ✗ |
 | `E_NEED_USER_GESTURE` | `create()` 抛 `NotAllowedError` | 去设置下载模型 | ✓（下载后） |
@@ -468,7 +470,7 @@ ChromeLocalTranslator/
 ```jsonc
 {
   "manifest_version": 3,
-  "minimum_chrome_version": "138",
+  "minimum_chrome_version": "128",
   "permissions": ["contextMenus", "storage", "scripting", "activeTab"],
   "host_permissions": [],
   "optional_permissions": [],
@@ -703,7 +705,7 @@ page.restore:
 ### 7.2 Phase 1 准入条件（Definition of Ready）
 
 - [ ] §6.2 的 P1–P9 已在本机跑过并回填结果（至少 P1/P2/P3/P5/P6/P7）。
-- [ ] 确认本机 Chrome ≥ 138 桌面版，且 `chrome://on-device-internals` 中 `en→zh` 模型可下载。
+- [ ] 确认本机 Chrome ≥ 128 桌面版（建议 138+），且 `chrome://on-device-internals` 中 `en→zh` 模型可下载。
 - [ ] 确认目标语言内部用 `zh`（展示为"简体中文"）。
 - [ ] 接受"Popup 不做模型下载、只做状态与跳转"的交互决策。
 - [ ] 接受"零 host 权限 + activeTab 按需注入"的权限取舍（代价见 §4.2）。

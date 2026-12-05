@@ -2,9 +2,9 @@
 
 ### ✨ 本地优先、隐私优先的 Chrome 内置 AI 翻译扩展：划词即时翻译、整页双语对照、跨会话缓存，网页文本不出浏览器 🔒
 
-![Platform](https://img.shields.io/badge/Chrome-138%2B-4285F4?logo=googlechrome&logoColor=white)
+![Platform](https://img.shields.io/badge/Chrome-128%2B-4285F4?logo=googlechrome&logoColor=white)
 ![Manifest](https://img.shields.io/badge/Manifest-V3-blue)
-![Version](https://img.shields.io/badge/version-1.0.2-blue)
+![Version](https://img.shields.io/badge/version-1.0.3-blue)
 ![ZIP](https://img.shields.io/badge/ZIP-101%20KB-informational)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-orange)
 ![Host permissions](https://img.shields.io/badge/host%20permissions-0-brightgreen)
@@ -15,7 +15,7 @@
 纯原生 JavaScript（Manifest V3）+ **零构建、零第三方依赖**，安装包约 86 KB。
 翻译调用浏览器内置 `Translator` / `LanguageDetector`，不接入任何云端翻译 API。
 
-支持桌面版 Chrome 138+（`minimum_chrome_version` 已写入 manifest，低于此版本无法安装）。
+支持桌面版 Chrome 128+（`minimum_chrome_version` 已写入 manifest）。138+ 使用原生全局 `Translator` / `LanguageDetector`；128–137 通过 `engine/api.js` 适配实验版 `window.ai` 通道。
 
 🛠️ **Active development / 持续迭代中**
 
@@ -49,7 +49,7 @@
 
 ## 安装（开发者模式）
 
-1. Chrome 138+ 桌面版，打开 `chrome://extensions/`。
+1. Chrome 128+ 桌面版（建议 138+），打开 `chrome://extensions/`。
 2. 右上角开启 **开发者模式**。
 3. 点 **加载已解压的扩展程序**，选择本仓库根目录（含 `manifest.json` 的那一层）。
 4. 工具栏出现扩展图标，点击打开 Popup。
@@ -60,7 +60,7 @@
 
 1. 打开设置页（Popup 右上角图标 / 页脚链接）。
 2. 「语言模型」里选语言对（默认 `English → 简体中文`），点 **下载模型**，等进度条到 100%。
-3. 需要「自动检测」源语言时，另外下载 **语言检测模型**。
+3. 整页翻译的「自动检测」优先读取页面的 `<html lang>` / 单元 `[lang]`，不依赖置信度；只有页面未声明语言时才回退到 **语言检测模型**（划词翻译仍用检测模型）。
 4. 之后在任意 HTTPS 页面选中文本 → 右键 →「翻译选中文本（ChromeLocal）」即可离线翻译。
 
 > 跳过这一步直接划词，卡片会提示「语言模型尚未下载」——这是预期行为，不是 bug。
@@ -71,8 +71,10 @@
 |---|---|
 | 划词 | 选中文本 → 右键「翻译选中文本」 |
 | 整页 | 点扩展图标 →「翻译当前页面」，Popup 显示 `已处理 n/m` |
-| 恢复原文 | Popup「恢复原文」（译文全部移除，原文从未被修改） |
+| 恢复原文 | Popup「恢复原文」（译文全部移除，原文与 `placeholder` 属性均还原） |
 | 缓存管理 | Options →「翻译缓存」查看条数/体积、改上限、清空 |
+
+整页翻译会一并处理 `<input>` / `<textarea>` 的 `placeholder`；密码框、纯数字/符号、日期格式模板（如 `DD/MM/YYYY`）自动跳过。
 
 ## 运行机制与架构
 
@@ -191,8 +193,8 @@ tools/             audit.cjs  smoke-*.cjs  make-icons.mjs  test-page.html
 
 ## 已知限制
 
-- 仅桌面版 Chrome 138+；`http://` 页面无安全上下文，内置 API 不可用。
-- 不处理 iframe 与 Shadow DOM（含 `open`）内部内容；`pre` / `code` 整棵子树跳过。
+- 仅桌面版 Chrome 128+；128–137 需浏览器已开启实验 AI API；`http://` 页面无安全上下文，内置 API 不可用。
+- 不处理 iframe 内部内容；支持 `open` Shadow DOM（`closed` 浏览器不暴露，无法访问）；`pre` / `code` 整棵子树跳过。
 - 系统页面（`chrome://`）、Chrome 应用商店、部分 PDF 阅读器禁止注入。
 - 无痕模式不支持。
 - 已翻译页面再点「翻译当前页面」会先恢复再重译（幂等，但有重建开销）；`paused` 状态同理。

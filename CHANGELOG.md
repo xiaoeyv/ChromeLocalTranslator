@@ -2,6 +2,34 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，版本号遵循语义化版本。
 
+## [1.0.3] — 2026-12-05
+
+本次发布的主题是**「真站可用性与可观测性」**：补齐 Chrome 版本兼容、整页翻译诊断、多语言/多站点适配与输入框提示翻译，让"划词能翻但整页没反应"变成可定位、可解释的问题。
+
+### Added
+
+- 新增内置 AI API 抽象层 `src/content/engine/api.js`：同时支持 Chrome 138+ 全局 `Translator` / `LanguageDetector` 与 128–137 实验版 `window.ai` 通道，统一 availability、create、translate/detect、destroy、进度、错误与流式块语义。
+- Options 新增「管理语言」按钮，直接打开 `chrome://on-device-translation-internals/`；该用途无需额外申请 `tabs` 权限。
+- 整页翻译新增分阶段诊断：`[CLT:DIAG] collect / resolve / batch / apply / finish / fatal` 与 `html[data-clt-diag]`，控制台一行即可读取最后一帧；`diag.collect` 输出 `units / chars / fallbackUsed / skips / frames`，`diag.apply` 输出未落地与批次失败计数。
+- 整页翻译支持 `<input>` / `<textarea>` 的 `placeholder` 属性：跳过密码框、纯数字/符号、日期格式模板与空白；翻译只改属性，不动 `value`、事件或 DOM 结构。
+- `CLT.LANGUAGES` 新增 `Bahasa Indonesia (id)`；Options/Popup 下拉、设置校验、SW 路由校验与模型下载面板自动获得该语言。
+- 整页自动源语言优先读取 `<html lang>` / 最近 `[lang]`；无 `lang` 时才回退到语言检测模型。手动指定源语言始终优先。
+
+### Changed
+
+- `minimum_chrome_version` 调整为 `128`（128+ 安装，138+ 原生 API，128–137 实验 API 兜底）。
+- 整页调度重构为分批队列：每批 ≤20 单元 / ≤1000 字符，批间并发 3，单批 30s 超时且失败隔离；检测阶段 15s 超时，首帧状态立即返回，避免 Popup 轮询超时造成"毫无反应"。
+- 文本收集支持 `open` Shadow DOM、文本节点兜底收集与布局启发式误杀恢复；`apply` 未落地不再虚报成功。
+- Popup 统计新增「批次失败 / 未落地 / 逐段识别 / 识别回退 / 输入框提示」。
+
+### Fixed
+
+- 修复 Tokopedia 等电商 SPA 首屏英文导航词把整页源语言误判为 `en` 的问题：取样优先长正文，且自动模式按 `lang` 逐段判定。
+- 修复 0 单元时直接报 `no-units`：常规收集为空会启用文本节点兜底，并把跳过原因写入诊断。
+- 修复 SPA 框架重绘覆盖译文：`MutationObserver` 覆盖 `characterData` 与 `placeholder` 属性，只把"原文 → 我们写过的译文"贴回，不覆盖框架/用户的新内容。
+- 修复节点在推理期间被替换导致译文未落地：按原文在同一父元素内重新绑定 `Text` 节点；`restore()` 同时还原文本与 `placeholder`。
+- 修复低置信度/模型未下载提示无解：提示指向设置页「翻译偏好」与「语言模型」具体区块；`availability()=unavailable` 归为设备不支持语言对，浏览器能力缺失仍归为不支持。
+
 ## [1.0.2] — 2026-12-04
 
 本次发布的主题是**「动态内容」**：1.0.1 里沉浸式模式在懒加载/无限滚动页面上会"漏翻"或"退化成双语"，本次把动态补翻这条链路上的四个缺陷一次修完。
@@ -133,6 +161,7 @@
 - 无痕模式不支持。
 - 已翻译页面再次翻译会先恢复再重译（幂等，但有重建开销）。
 
+[1.0.3]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.3
 [1.0.2]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.2
 [1.0.1]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.1
 [1.0.0]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.0

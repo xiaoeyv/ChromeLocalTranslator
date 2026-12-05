@@ -1,6 +1,6 @@
 # 测试矩阵
 
-> 适用版本：1.0.2
+> 适用版本：1.0.3
 > 结构：自动化（无浏览器）→ 手动功能 → 异常与边界 → 兼容性 → 隐私与权限 → 发布 Checklist
 > 约定：`[auto]` 表示已被脚本覆盖，`[manual]` 必须真机确认。
 
@@ -118,14 +118,15 @@ node tools/smoke-cache.cjs            # 23 项
 
 | 维度 | 取值 | 期望 |
 |---|---|---|
-| Chrome 版本 | 138（最低）、最新稳定版 | 功能一致；低于 138 允许安装失败（`minimum_chrome_version`） |
+| Chrome 版本 | 128（最低）、138+ 原生通道、最新稳定版 | 128–137 走实验 API 兜底；低于 128 无法安装（`minimum_chrome_version`） |
 | 平台 | Windows / macOS / Linux 桌面版 | 一致 |
 | 平台 | Android / iOS / 非 Plus ChromeOS | 不支持，UI 明示 |
 | 页面协议 | https / file（需开启文件访问） | 可翻译 |
 | 页面协议 | http | 注入成功但引擎不可用，给出说明 |
 | 页面类型 | 普通文章、SPA（React/Vue）、长文档（MDN/Wikipedia）、论坛（Stack Overflow）、GitHub | 结构保护正确，长页不卡 |
 | 页面类型 | `chrome://`、Chrome 应用商店、PDF 阅读器 | 受限页提示，不崩溃 |
-| 页面类型 | 含 iframe / Shadow DOM | 只翻顶层文档，不报错 |
+| 页面类型 | 含 iframe | 只翻顶层文档，不报错 |
+| 页面类型 | 含 `open` Shadow DOM | 递归收集组件内段落并翻译；恢复原文时清理干净 |
 | 深色模式 | 系统浅色/深色 | Popup、卡片、Options 均正确切换 |
 | 缩放 | 80% / 100% / 150% / 200% | 卡片不溢出、文字不截断 |
 | 窗口尺寸 | 窄窗口（320–400px） | Popup 正常；卡片宽度自适应 |

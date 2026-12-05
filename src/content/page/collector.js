@@ -12,6 +12,9 @@
  *    这些位置几乎都是横向排布且带事件监听，插入块级节点必然挤乱布局；
  *    替换文本节点既不动 `<a>`/`<button>`/图标，也不影响事件绑定。
  *
+ * 3. `placeholder` —— `<input>` / `<textarea>` 的 `placeholder` 属性
+ *    只改属性，不碰 value、事件或结构；密码框与格式模板直接跳过。
+ *
  * 遍历规则（保守优先）：
  * - 命中硬跳过（script/style/pre/code/隐藏/translate=no/tooltip…）→ 整棵子树丢弃；
  * - 命中控件区 → 走 inplace 收集，不再下钻块级判断；
@@ -35,6 +38,9 @@
   /** 是否是一个可翻译的纯文本块（会强制布局，只对块级候选调用） */
   function isTextBlock(element) {
     if (!rules.isBlockLevel(element.tagName)) return false;
+    // 有 shadowRoot 的元素是组件壳，不是正文块：下钻到 shadow 内部让真正的段落成为单元，
+    // 否则译文会插到组件外面，既错位又不受组件样式约束。
+    if (element.shadowRoot) return false;
     if (element.querySelector(rules.BLOCK_DESC_SELECTOR)) return false;
     if (element.getClientRects().length === 0) return false;
     // 自身是横向 flex/grid（按钮组、工具栏、键值对）：插兄弟多一列、插内部再折行，都不安全
@@ -68,9 +74,43 @@
     };
   }
 
+  function makePlaceholderUnit(element, text) {
+    return {
+      id: nextId(),
+      mode: 'placeholder',
+      el: element,
+      attr: 'placeholder',
+      text,
+      chars: text.length
+    };
+  }
+
+  /** 收集 input/textarea 的 placeholder；密码框、格式模板、纯数字/符号一律不进队列 */
+  function collectPlaceholder(element, push) {
+    const tag = element.tagName;
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA') return;
+
+    if (tag === 'INPUT') {
+      const type = String(
+        (typeof element.getAttribute === 'function' && element.getAttribute('type')) || element.type || ''
+      ).toLowerCase();
+      if (type === 'password') return;
+    }
+
+    const raw = typeof element.getAttribute === 'function' ? element.getAttribute('placeholder') : null;
+    const text = rules.normalizeText(raw || '');
+    if (!text) return;
+    if (rules.classifyText(text, { minChars: 2 }) !== null) return;
+    if (rules.isDateFormatTemplate(text)) return;
+
+    push(makePlaceholderUnit(element, text));
+  }
+
   /**
-   * 取出子树里的文本节点（跳过硬跳过节点）
-   * 用 childNodes 递归而不是 TreeWalker：真实 DOM 与测试桩都支持索引访问。
+   * 取出子树里的文本节点（跳过硬跳过节点），包含 open shadow root。
+   *
+   * 用 childNodes 递归而不是 TreeWalker：真实 DOM 与测试桩都支持索引访问；
+   * TreeWalker 默认也不跨 shadow root，必须手工进入 shadowRoot。
    */
   function textNodesOf(root) {
     const out = [];
@@ -88,6 +128,9 @@
         if (rules.shouldSkipElement(child)) continue;
         walk(child);
       }
+
+      // closed shadow root 浏览器不暴露，无法递归；open 的按普通子树处理
+      if (element.shadowRoot) walk(element.shadowRoot);
     };
 
     walk(root);
@@ -229,11 +272,13 @@
     const units = [];
     let chars = 0;
     let truncated = false;
+    const skips = { blockedAncestor: 0, hidden: 0, noText: 0, budget: 0 };
 
     const push = (unit) => {
       if (truncated) return;
       if (chars + unit.chars > maxChars) {
         truncated = true;
+        skips.budget += 1;
         return;
       }
       units.push(unit);
@@ -244,9 +289,28 @@
     const visit = (element, forceBlock) => {
       if (!element || element.nodeType !== 1) return;
       if (truncated) return;
-      // 自身 + 祖先链双重校验：任何从子树开始收集的入口都不会漏进 style/script/code
-      if (rules.hasBlockedAncestor(element)) return;
-      if (rules.shouldSkipElement(element)) return;
+      const placeholderHost = element.tagName === 'INPUT' || element.tagName === 'TEXTAREA';
+      // INPUT/TEXTAREA 本身在 SKIP_SELECTOR 里，但 placeholder 正是要收集它们。
+      // 因此这类元素只检查祖先，属性级隐藏规则在下一步单独判断。
+      const ancestorProbe = placeholderHost && element.parentElement ? element.parentElement : element;
+      if (rules.hasBlockedAncestor(ancestorProbe)) {
+        skips.blockedAncestor += 1;
+        return;
+      }
+      const skipReason = rules.shouldSkipElement(element);
+      if (skipReason && !(placeholderHost && skipReason === `tag:${element.tagName.toLowerCase()}`)) {
+        skips.hidden += 1;
+        return;
+      }
+
+      if (placeholderHost) {
+        if (rules.shouldSkipAttributes(element)) {
+          skips.hidden += 1;
+          return;
+        }
+        collectPlaceholder(element, push);
+        return;
+      }
 
       // 控件/导航优先：整体进入原地替换模式，不再做块级判断
       // （控件区不受 forceBlock 影响：往导航/按钮里塞块级节点本来就会破版）
@@ -276,17 +340,77 @@
         return;
       }
 
+      // 非块级叶子（span/a/strong/small/label…）兜底：
+      // Tokopedia 这类电商 SPA 的商品标题几乎都在 <span>/<a> 里，外层 div 又含块级后代，
+      // 旧逻辑只递归 element.children，纯文本节点永远到不了 push —— 收集结果为空。
+      // 这里按「文本节点原地替换」收集，既不插块也不破版。
+      const leafParent = element.parentElement;
+      if (
+        !rules.isBlockLevel(element.tagName) &&
+        !rules.isHorizontalContainer(element) &&
+        !(leafParent && rules.isHorizontalContainer(leafParent)) &&
+        typeof element.querySelector === 'function' &&
+        !element.querySelector(rules.BLOCK_DESC_SELECTOR)
+      ) {
+        const leafText = rules.normalizeText(rules.textOfBlock(element));
+        if (leafText && rules.classifyText(leafText, { minChars: 2 }) === null) {
+          collectInPlace(element, push);
+          return;
+        }
+      }
+
       const children = element.children;
       for (let i = 0; i < children.length; i += 1) {
         if (truncated) return;
         visit(children[i], forceBlock);
       }
+
+      // Shadow DOM：宿主自身可能只是组件壳，正文在 shadowRoot 里
+      if (element.shadowRoot && !truncated) {
+        const shadowChildren = element.shadowRoot.children || [];
+        for (let i = 0; i < shadowChildren.length; i += 1) {
+          if (truncated) return;
+          visit(shadowChildren[i], forceBlock);
+        }
+      }
     };
 
     if (root) visit(root, false);
 
+    return { units, chars, truncated, skips };
+  }
+
+  /**
+   * 兜底收集：正常 collect 为 0 但页面确有文字时，按文本节点原地替换收集。
+   * 不做块级/横向布局判断，只保留硬跳过规则，避免整页翻译被布局启发式误杀。
+   */
+  function collectTextFallback(root, options) {
+    const opts = options || {};
+    const maxUnits = Number.isInteger(opts.maxUnits) ? opts.maxUnits : LIMITS.PAGE_MAX_UNITS;
+    const maxChars = Number.isInteger(opts.maxChars) ? opts.maxChars : LIMITS.PAGE_MAX_CHARS;
+
+    const units = [];
+    let chars = 0;
+    let truncated = false;
+
+    for (const node of textNodesOf(root)) {
+      if (truncated) break;
+      const text = rules.normalizeText(node.nodeValue || '');
+      if (!text || rules.classifyText(text, { minChars: 2 }) !== null) continue;
+      if (chars + text.length > maxChars) {
+        truncated = true;
+        break;
+      }
+      units.push(makeInPlaceUnit(node, text));
+      chars += text.length;
+      if (units.length >= maxUnits) {
+        truncated = true;
+        break;
+      }
+    }
+
     return { units, chars, truncated };
   }
 
-  CLT.pageCollector = Object.freeze({ collect, isTextBlock });
+  CLT.pageCollector = Object.freeze({ collect, collectTextFallback, isTextBlock });
 })();

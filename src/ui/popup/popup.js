@@ -93,9 +93,14 @@
     parts.push(`推理 ${stats.translated || 0} 段`);
     if (stats.inplace) parts.push(`原地替换 ${stats.inplace} 处`);
     if (stats.cacheHits) parts.push(`缓存 ${stats.cacheHits} 段`);
+    if (stats.placeholder) parts.push(`输入框提示 ${stats.placeholder} 处`);
+    if (stats.unitDetected) parts.push(`逐段识别 ${stats.unitDetected} 段`);
+    if (stats.unitDetectFallback) parts.push(`识别回退 ${stats.unitDetectFallback} 段`);
     if (stats.skippedSameLanguage) parts.push(`已是目标语言 ${stats.skippedSameLanguage} 段`);
     if (stats.skipped) parts.push(`跳过 ${stats.skipped} 段`);
     if (stats.failed) parts.push(`失败 ${stats.failed} 段`);
+    if (stats.batchFailures) parts.push(`批次失败 ${stats.batchFailures}`);
+    if (stats.applySkipped) parts.push(`未落地 ${stats.applySkipped} 段`);
 
     return parts.join(' · ');
   }
@@ -108,6 +113,10 @@
       case 'done': {
         if (state.note === 'no-units') return '没有找到可翻译的段落（可能整页都是代码或被规则跳过）';
         if (state.note === 'same-language') return '页面内容都已是目标语言，无需翻译';
+        if (state.note === 'all-skipped') return `没有内容被翻译：全部段落被判为目标语言或不可翻译 · ${summarizeStats(state)}`;
+        if (state.note === 'all-failed') return `所有段落都翻译失败，请查看 Console 的 [CLT:DIAG] · ${summarizeStats(state)}`;
+        if (state.note === 'no-apply') return `译文已生成但未写入页面（节点被框架替换）· ${summarizeStats(state)}`;
+        if (state.note === 'batch-failed') return `部分批次失败，其余段落仍已处理 · ${summarizeStats(state)}`;
         return `${summarizeStats(state)} · ${(state.stats.elapsedMs / 1000).toFixed(1)}s`;
       }
       case 'paused':
@@ -258,7 +267,7 @@
       return;
     }
     setBadge('环境不支持', 'danger');
-    ui.hint.textContent = '未检测到内置 AI API。需要 Chrome 138+ 桌面版，且仅在安全上下文可用。';
+    ui.hint.textContent = '未检测到内置 AI API。需要 Chrome 128+ 桌面版，且仅在安全上下文可用。';
   }
 
   async function loadSettings() {

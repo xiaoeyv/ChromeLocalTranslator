@@ -73,7 +73,8 @@ const sandbox = {
   String,
   Number,
   AbortController,
-  Error
+  Error,
+  DOMException
 };
 
 sandbox.window = sandbox;
@@ -130,6 +131,7 @@ vm.createContext(sandbox);
 const FILES = [
   'src/shared/constants.js',
   'src/content/engine/lang.js',
+  'src/content/engine/api.js',
   'src/content/engine/errors.js',
   'src/content/engine/queue.js',
   'src/content/engine/detector.js',
@@ -168,6 +170,9 @@ function namedError(name, message) {
   check('toUiCode(zh) → zh-Hans', lang.toUiCode('zh') === 'zh-Hans');
   check('pairKey 稳定', lang.pairKey('zh-Hans', 'en-US') === 'zh>en');
   check('同语言判定', lang.isSameLanguage('zh-Hans', 'zh-Hant') === false && lang.isSameLanguage('zh-CN', 'zh-Hans') === true);
+  check('CLT.LANGUAGES 包含印尼语 id', CLT.LANGUAGES.some((item) => item.code === 'id' && item.api === 'id'));
+  check('toApiCode(id) → id', lang.toApiCode('id') === 'id');
+  check('label(id) → Bahasa Indonesia', lang.label('id') === 'Bahasa Indonesia');
 
   /* ---------- 2. availability ---------- */
   const engine = CLT.engine;
@@ -218,6 +223,22 @@ function namedError(name, message) {
   res = await engine.translate('hello', { source: 'de', target: 'zh-Hans' });
   check('NotAllowedError → E_NEED_USER_GESTURE', !res.ok && res.error.code === 'E_NEED_USER_GESTURE');
   check('NEED_USER_GESTURE 可重试', res.error.retryable === true);
+  state.createError = null;
+
+  state.createError = namedError('NotSupportedError', 'pair not supported');
+  state.availability = 'unavailable';
+  res = await engine.translate('hello', { source: 'vi', target: 'zh-Hans' });
+  check(
+    'NotSupportedError + availability=unavailable → E_PAIR_UNAVAILABLE（设备层面）',
+    !res.ok && res.error.code === 'E_PAIR_UNAVAILABLE'
+  );
+  state.availability = 'available';
+  state.createError = namedError('NotSupportedError', 'translator disabled');
+  res = await engine.translate('hello', { source: 'th', target: 'zh-Hans' });
+  check(
+    'NotSupportedError + availability=available → E_UNSUPPORTED（浏览器层面）',
+    !res.ok && res.error.code === 'E_UNSUPPORTED'
+  );
   state.createError = null;
 
   state.createError = new Error('network down');
@@ -335,6 +356,194 @@ function namedError(name, message) {
 
   await detector.dispose();
   check('检测器 dispose 调用 destroy', state.detectorDestroyed === true);
+
+  /* ---------- 8.5 页面批次队列（并发 / 失败隔离 / 超时） ---------- */
+  const LimitedQueue = CLT.queues.LimitedQueue;
+  let running = 0;
+  let maxRunning = 0;
+  const limited = new LimitedQueue({ name: 'test-batch', concurrency: 3, defaultTimeoutMs: 1000 });
+  const limitedJobs = [];
+  for (let i = 0; i < 6; i += 1) {
+    limitedJobs.push(
+      limited.run(async () => {
+        running += 1;
+        maxRunning = Math.max(maxRunning, running);
+        await sleep(8);
+        running -= 1;
+        return i;
+      })
+    );
+  }
+  const limitedValues = await Promise.all(limitedJobs);
+  check('LimitedQueue 并发不超过上限 3', maxRunning <= 3 && maxRunning > 1, maxRunning);
+  check('LimitedQueue 全部任务完成', limitedValues.length === 6 && limitedValues[5] === 5);
+
+  const isolated = new LimitedQueue({ name: 'test-isolate', concurrency: 2, defaultTimeoutMs: 1000 });
+  const mixed = await Promise.all([
+    isolated.run(async () => {
+      throw new Error('batch boom');
+    }).catch((err) => err),
+    isolated.run(async () => 'ok')
+  ]);
+  check('单批失败不影响同队列其他任务', !!mixed[0].code && mixed[1] === 'ok', mixed);
+
+  const timed = new LimitedQueue({ name: 'test-timeout', concurrency: 1, defaultTimeoutMs: 20 });
+  const timeoutRes = await timed.run(() => sleep(200)).catch((err) => err);
+  check('单批超时 → E_TIMEOUT', !!timeoutRes && timeoutRes.code === 'E_TIMEOUT', timeoutRes);
+  const afterTimeout = await timed.run(async () => 'still-alive');
+  check('超时后队列仍可用', afterTimeout === 'still-alive', afterTimeout);
+
+  /* ---------- 8.6 官方全局 API 兼容层 ---------- */
+  const aiApi = CLT.aiApi;
+  check('只认官方全局 Translator', aiApi.translatorSupported() === true && !!aiApi.translatorAPI());
+  check('availability 字符串归一化', aiApi.normalizeAvailability('downloadable') === 'downloadable');
+  check('availability 对象包装归一化', aiApi.normalizeAvailability({ status: 'available' }) === 'available');
+  check('未知 availability 返回 null', aiApi.normalizeAvailability('mystery') === null);
+  check('下载进度 0-1 与 0-100 都归一到 0-1', aiApi.normalizeProgressLoaded(0.4) === 0.4 && aiApi.normalizeProgressLoaded(40) === 0.4);
+  check('检测结果数组/包装都能归一', aiApi.normalizeDetectionResults([{ detectedLanguage: 'en' }]).length === 1 && aiApi.normalizeDetectionResults({ results: [{ detectedLanguage: 'id' }] }).length === 1);
+
+  const streamingOnly = {
+    translateStreaming() {
+      let sent = false;
+      return {
+        getReader() {
+          return {
+            async read() {
+              if (sent) return { done: true };
+              sent = true;
+              return { done: false, value: '流式' };
+            },
+            releaseLock() {}
+          };
+        }
+      };
+    }
+  };
+  check('仅有 translateStreaming 的实例也能翻译', (await aiApi.translate(streamingOnly, 'x')) === '流式');
+  check(
+    'QuotaExceededError 旧式 name 仍被识别',
+    aiApi.isQuotaError({ name: 'QuotaExceededError' }) === true &&
+      aiApi.isQuotaError({ name: 'TypeError' }) === false
+  );
+
+  /* ---------- 8.7 Mock A/B：现代通道与旧版实验通道 ---------- */
+  const savedTranslator = sandbox.Translator;
+  const savedDetector = sandbox.LanguageDetector;
+
+  state.availability = 'downloadable';
+  check('现代 availability() 走统一接口', (await aiApi.checkAvailability('en', 'zh')) === 'downloadable');
+  state.availability = 'available';
+
+  delete sandbox.Translator;
+  delete sandbox.LanguageDetector;
+  sandbox.ai = {
+    translator: {
+      capabilities: async () => ({ available: 'after-download' }),
+      create: async () => ({
+        translate: async (text) => `旧:${text}`,
+        destroy() {}
+      })
+    },
+    languageDetector: {
+      capabilities: async () => ({ available: 'readily' }),
+      create: async () => ({
+        detect: async () => [{ detectedLanguage: 'id', confidence: 0.9 }],
+        destroy() {}
+      })
+    }
+  };
+
+  check('旧版窗口对象被识别为 legacy 通道', aiApi.getRawApi().type === 'legacy');
+  check('legacy 支持检测', aiApi.translatorSupported() && aiApi.detectorSupported());
+  check('legacy capabilities(after-download) → downloadable', (await aiApi.checkAvailability('id', 'zh')) === 'downloadable');
+  check('legacy capabilities(readily) → available', (await aiApi.checkDetectorAvailability()) === 'available');
+
+  const progressValues = [];
+  const legacyWrapper = await aiApi.createTranslator({
+    sourceLanguage: 'id',
+    targetLanguage: 'zh',
+    onProgress: (loaded) => progressValues.push(loaded)
+  });
+  check('legacy wrapper.translate 可用', (await legacyWrapper.translate('halo')) === '旧:halo');
+  const streamed = [];
+  await legacyWrapper.translateStreaming('dunia', (chunk) => streamed.push(chunk));
+  check('无流式能力时降级为单次 translate', streamed.length === 1 && streamed[0] === '旧:dunia');
+
+  const legacyDetector = await aiApi.createDetector({});
+  const legacyDetection = aiApi.normalizeDetectionResults(await legacyDetector.detect('halo dunia'));
+  check('legacy detector.detect 结果归一化', legacyDetection[0].detectedLanguage === 'id');
+
+  /* ---------- 8.8 真实环境小坑：方向 / 流式块 / 检测字段 ---------- */
+  check('旧区域标签 id_ID 归一为 id', aiApi.languageTagCandidates('id_ID').includes('id'));
+
+  sandbox.ai.translator.capabilities = async () => ({
+    available: 'no',
+    languageAvailable: async (a, b) => (a === 'zh' && b === 'id' ? 'after-download' : 'no')
+  });
+  check(
+    'legacy languageAvailable 参数顺序兜底',
+    (await aiApi.checkAvailability('id', 'zh')) === 'downloadable'
+  );
+
+  const cumulativeRaw = {
+    translateStreaming() {
+      const chunks = ['你', '你好', '你好世界'];
+      let index = 0;
+      return {
+        getReader() {
+          return {
+            async read() {
+              if (index >= chunks.length) return { done: true };
+              return { done: false, value: chunks[index++] };
+            },
+            releaseLock() {}
+          };
+        }
+      };
+    }
+  };
+  const cumulativeDeltas = [];
+  await aiApi.translateStreaming(cumulativeRaw, 'x', (chunk) => cumulativeDeltas.push(chunk));
+  check(
+    '累积全量块被归一为增量片段',
+    JSON.stringify(cumulativeDeltas) === JSON.stringify(['你', '好', '世界']),
+    cumulativeDeltas
+  );
+  check(
+    '非流式消费方拿到的完整文本不重复',
+    (await aiApi.translate(cumulativeRaw, 'x')) === '你好世界'
+  );
+
+  const legacyDetections = aiApi.normalizeDetectionResults([
+    { language: 'in', score: 0.8 },
+    { lang: 'en', probability: 0.9 }
+  ]);
+  check(
+    '旧版检测字段与排序归一化',
+    legacyDetections[0].detectedLanguage === 'en' && legacyDetections[1].detectedLanguage === 'id',
+    legacyDetections
+  );
+
+  sandbox.ai.languageDetector.capabilities = async () => ({
+    available: 'no',
+    languageAvailable: async (tag) => (tag === 'id' ? 'readily' : 'no')
+  });
+  check(
+    'legacy detector languageAvailable 兜底',
+    (await aiApi.checkDetectorAvailability(['id'])) === 'available'
+  );
+
+  sandbox.ai.translator.capabilities = undefined;
+  sandbox.ai.translator.canTranslate = async () => true;
+  check('legacy canTranslate(true) → available', (await aiApi.checkAvailability('id', 'zh')) === 'available');
+
+  check('DOMException 形态的 QuotaExceededError', aiApi.isQuotaExceededError(new DOMException('', 'QuotaExceededError')) === true);
+  check('name 形态的 QuotaExceededError', aiApi.isQuotaExceededError({ name: 'QuotaExceededError' }) === true);
+  check('code=22 的旧式配额错误', aiApi.isQuotaExceededError({ code: 22 }) === true);
+
+  delete sandbox.ai;
+  sandbox.Translator = savedTranslator;
+  sandbox.LanguageDetector = savedDetector;
 
   /* ---------- 9. 环境不支持 ---------- */
   delete sandbox.Translator;

@@ -35,19 +35,42 @@
     }
   `;
 
-  function inject() {
-    if (document.getElementById(STYLE_ID)) return document.getElementById(STYLE_ID);
+  function findStyle(root) {
+    if (!root) return null;
+    if (typeof root.getElementById === 'function') return root.getElementById(STYLE_ID);
+    if (typeof root.querySelector === 'function') return root.querySelector(`#${STYLE_ID}`);
+    return null;
+  }
+
+  function injectInto(root) {
+    if (!root) return null;
+    const existing = findStyle(root);
+    if (existing) return existing;
+
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = CSS;
-    (document.head || document.documentElement).appendChild(style);
+    (root.head || root.documentElement || root).appendChild(style);
     return style;
   }
 
-  function remove() {
-    const node = document.getElementById(STYLE_ID);
-    if (node && node.parentNode) node.parentNode.removeChild(node);
+  function inject() {
+    return injectInto(document);
   }
 
-  CLT.pageStyles = Object.freeze({ inject, remove });
+  /** 译文节点落在 shadow root 里时，样式也要跟着进到那个 root（外部 style 不穿透） */
+  function ensureForNode(node) {
+    if (!node || typeof node.getRootNode !== 'function') return;
+    const root = node.getRootNode();
+    if (root && root.nodeType === 11) injectInto(root);
+  }
+
+  function remove() {
+    for (const root of CLT.domRules.allRenderRoots(document)) {
+      const node = findStyle(root);
+      if (node && node.parentNode) node.parentNode.removeChild(node);
+    }
+  }
+
+  CLT.pageStyles = Object.freeze({ inject, injectInto, ensureForNode, remove });
 })();

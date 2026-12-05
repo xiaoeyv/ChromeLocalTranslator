@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "ChromeLocalTranslator",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "轻量、本地优先、隐私优先的浏览器内置 AI 翻译扩展",
-  "minimum_chrome_version": "138",
+  "minimum_chrome_version": "128",
   "permissions": [
     "contextMenus",
     "storage",

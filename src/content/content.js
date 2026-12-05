@@ -21,6 +21,7 @@
     !CLT.messages ||
     !CLT.domRules ||
     !CLT.lang ||
+    !CLT.aiApi ||
     !CLT.engine ||
     !CLT.detector ||
     !CLT.pageCollector ||
@@ -382,8 +383,8 @@
       phase: PHASE,
       href: location.href,
       secureContext: window.isSecureContext,
-      hasTranslator: 'Translator' in self,
-      hasLanguageDetector: 'LanguageDetector' in self
+      hasTranslator: CLT.aiApi.translatorSupported(),
+      hasLanguageDetector: CLT.aiApi.detectorSupported()
     });
   }
 
@@ -450,6 +451,6 @@
   );
 
   console.info(
-    `[CLT] Content Script 已就绪（Phase ${PHASE}）· Translator=${'Translator' in self} · Detector=${'LanguageDetector' in self}`
+    `[CLT] Content Script 已就绪（Phase ${PHASE}）· Translator=${CLT.aiApi.translatorSupported()} · Detector=${CLT.aiApi.detectorSupported()}`
   );
 })();

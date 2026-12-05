@@ -135,6 +135,133 @@
     }
   }
 
+  /**
+   * 并发受限队列（整页分批专用）
+   *
+   * 与 SerialQueue 的区别：
+   * - concurrency 可配置，批与批之间允许乱序完成；
+   * - 单个任务失败只 reject 自己，不污染队列，也不阻塞后续任务；
+   * - 同样遵守「调用方超时/取消不改变底层任务执行」——超时后底层任务仍会跑完，
+   *   但调用方已不再等待，整页调度靠 token + controller 兜底。
+   *
+   * 注意：Chrome Translator 内部仍是串行推理，concurrency 只限制「提交给引擎的批次数」，
+   * 不是让模型真并行。默认值 3 兼顾吞吐与超时风险（见 LIMITS.PAGE_BATCH_CONCURRENCY）。
+   */
+  class LimitedQueue {
+    constructor(options) {
+      const opts = options || {};
+      this.name = opts.name || 'limited';
+      this.concurrency = Math.max(1, Number.isInteger(opts.concurrency) ? opts.concurrency : 1);
+      this.maxPending = Number.isInteger(opts.maxPending) ? opts.maxPending : LIMITS.QUEUE_MAX_PENDING;
+      this.defaultTimeoutMs = Number.isInteger(opts.defaultTimeoutMs)
+        ? opts.defaultTimeoutMs
+        : LIMITS.TRANSLATE_TIMEOUT_MS;
+      this._jobs = [];
+      this._running = 0;
+      this._pending = 0;
+      this._started = 0;
+      this._open = true;
+    }
+
+    run(taskFactory, options) {
+      const opts = options || {};
+      const { create } = CLT.engineErrors;
+      if (typeof taskFactory !== 'function') {
+        return Promise.reject(create(ERROR_CODES.BAD_REQUEST, null, '任务必须是函数'));
+      }
+      if (!this._open) {
+        return Promise.reject(create(ERROR_CODES.CANCELLED, { queue: this.name }, '队列已关闭'));
+      }
+      if (this._pending >= this.maxPending) {
+        return Promise.reject(create(ERROR_CODES.BUSY, { queue: this.name }, '翻译队列已满，请稍后重试'));
+      }
+      if (opts.signal && opts.signal.aborted) {
+        return Promise.reject(create(ERROR_CODES.CANCELLED, { queue: this.name }));
+      }
+
+      this._pending += 1;
+      const promise = new Promise((resolve, reject) => {
+        this._jobs.push({ taskFactory, opts, resolve, reject });
+        this._drain();
+      });
+      return promise.finally(() => {
+        this._pending -= 1;
+      });
+    }
+
+    _drain() {
+      if (!this._open) {
+        const rejected = this._jobs.splice(0, this._jobs.length);
+        for (const job of rejected) {
+          job.reject(CLT.engineErrors.create(ERROR_CODES.CANCELLED, { queue: this.name }, '队列已关闭'));
+        }
+        return;
+      }
+      while (this._running < this.concurrency && this._jobs.length) {
+        const job = this._jobs.shift();
+        this._running += 1;
+        this._started += 1;
+        this._execute(job).finally(() => {
+          this._running -= 1;
+          this._drain();
+        });
+      }
+    }
+
+    _execute(job) {
+      const { create, toEngineError } = CLT.engineErrors;
+      const timeoutMs = Number.isInteger(job.opts.timeoutMs) ? job.opts.timeoutMs : this.defaultTimeoutMs;
+      const signal = job.opts.signal;
+      let timer = null;
+      let settled = false;
+
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+      };
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        fn(value);
+      };
+      const onAbort = () => finish(job.reject, create(ERROR_CODES.CANCELLED, { queue: this.name }));
+
+      timer = setTimeout(() => {
+        finish(job.reject, create(ERROR_CODES.TIMEOUT, { queue: this.name, timeoutMs }));
+      }, timeoutMs);
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+      return Promise.resolve()
+        .then(job.taskFactory)
+        .then(
+          (value) => finish(job.resolve, value),
+          (err) => finish(job.reject, toEngineError(err, 'translate'))
+        );
+    }
+
+    close() {
+      this._open = false;
+      this._drain();
+    }
+
+    open() {
+      this._open = true;
+    }
+
+    stats() {
+      return {
+        name: this.name,
+        pending: this._pending,
+        running: this._running,
+        started: this._started,
+        open: this._open,
+        concurrency: this.concurrency
+      };
+    }
+  }
+
   CLT.queues = CLT.queues || {};
   CLT.queues.SerialQueue = SerialQueue;
+  CLT.queues.LimitedQueue = LimitedQueue;
 })();

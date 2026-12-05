@@ -18,6 +18,7 @@
     'src/shared/constants.js',
     'src/shared/messages.js',
     'src/content/engine/lang.js',
+    'src/content/engine/api.js',
     'src/content/engine/errors.js',
     'src/content/engine/queue.js',
     'src/content/engine/detector.js',

@@ -134,6 +134,18 @@ function check(name, cond, extra) {
     setFromUi.ok && setFromUi.data.settings.targetLang === 'ja' && setFromUi.data.rejected.length === 1
   );
 
+  const setIdLang = await dispatch(
+    CLT.messages.createRequest('settings.set', { sourceLang: 'id', targetLang: 'id' }),
+    EXTENSION_SENDER
+  );
+  check(
+    '印尼语 id 可通过设置校验并持久化',
+    setIdLang.ok &&
+      setIdLang.data.settings.sourceLang === 'id' &&
+      setIdLang.data.settings.targetLang === 'id' &&
+      setIdLang.data.rejected.length === 0
+  );
+
   const stateProbe = await dispatch(
     CLT.messages.createRequest('page.state', { tabId: 1 }),
     EXTENSION_SENDER

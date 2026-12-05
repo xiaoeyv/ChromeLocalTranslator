@@ -17,7 +17,7 @@
   let instancePromise = null;
 
   function isSupported() {
-    return typeof LanguageDetector !== 'undefined';
+    return CLT.aiApi.detectorSupported();
   }
 
   function toResult(result, error) {
@@ -33,7 +33,7 @@
       return failure(errs.create(ERROR_CODES.UNSUPPORTED, { api: 'LanguageDetector' }), 'availability');
     }
     try {
-      const status = await LanguageDetector.availability();
+      const status = await CLT.aiApi.checkDetectorAvailability();
       return toResult({ status, ready: status === 'available' });
     } catch (err) {
       return failure(err, 'availability');
@@ -42,7 +42,7 @@
 
   /**
    * 取得（或创建）检测器实例。并发调用复用同一个 Promise，避免重复下载。
-   * @param {{onProgress?: (evt:{phase:string, loaded:number}) => void}} [options]
+   * @param {{onProgress?: Function, signal?: AbortSignal, timeoutMs?: number}} [options]
    */
   function ensure(options) {
     const opts = options || {};
@@ -61,12 +61,9 @@
       }
     };
 
-    instancePromise = LanguageDetector.create({
-      monitor(monitor) {
-        monitor.addEventListener('downloadprogress', (event) => {
-          emit({ phase: 'downloading', loaded: Number(event.loaded) || 0 });
-        });
-      }
+    const task = CLT.aiApi.createDetector({
+      signal: opts.signal,
+      onProgress: (loaded) => emit({ phase: 'downloading', loaded })
     })
       .then((instance) => {
         emit({ phase: 'ready', loaded: 1 });
@@ -77,7 +74,30 @@
         throw errs.toEngineError(err, 'prepare');
       });
 
-    return instancePromise;
+    instancePromise = task;
+
+    // create() 本身没有内建超时：卡住时整页会永远停在「检测源语言」，
+    // 这里给调用方一个可控的兜底（下载路径不传 timeoutMs，允许等几分钟）
+    const timeoutMs = Number.isInteger(opts.timeoutMs) ? opts.timeoutMs : 0;
+    if (timeoutMs <= 0) return task;
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(
+          errs.create(ERROR_CODES.TIMEOUT, { stage: 'detector-create', timeoutMs }, '语言检测模型加载超时')
+        );
+      }, timeoutMs);
+      task.then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (error) => {
+          clearTimeout(timer);
+          reject(error);
+        }
+      );
+    });
   }
 
   async function prepare(options) {
@@ -101,10 +121,14 @@
     }
 
     try {
-      const instance = await ensure();
-      const raw = await instance.detect(text, opts.signal ? { signal: opts.signal } : undefined);
+      const instance = await ensure(opts);
+      const raw = await CLT.aiApi.detect(
+        instance,
+        text,
+        opts.signal ? { signal: opts.signal } : undefined
+      );
 
-      const list = Array.isArray(raw) ? raw : [];
+      const list = CLT.aiApi.normalizeDetectionResults(raw);
       const candidates = list.slice(0, 3).map((item) => ({
         raw: String(item.detectedLanguage || 'und'),
         lang: CLT.lang.toUiCode(item.detectedLanguage),
@@ -220,7 +244,7 @@
       errs.create(
         ERROR_CODES.PAIR_UNAVAILABLE,
         { confidence: detection.data.confidence, reason: 'unreliable-source' },
-        '无法可靠识别源语言，请在设置中手动指定源语言'
+        '无法可靠识别源语言，请在设置页「翻译偏好」中手动指定源语言'
       ),
       'detect'
     );
@@ -232,11 +256,7 @@
     if (!pending) return Promise.resolve(false);
     return pending
       .then((instance) => {
-        try {
-          if (instance && typeof instance.destroy === 'function') instance.destroy();
-        } catch (err) {
-          console.warn('[CLT] 检测器销毁失败：', err);
-        }
+        CLT.aiApi.destroy(instance);
         return true;
       })
       .catch(() => false);

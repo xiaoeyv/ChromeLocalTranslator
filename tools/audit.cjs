@@ -72,10 +72,10 @@ if (manifest.externally_connectable) {
   fail('声明了 externally_connectable（网页可直连扩展）');
 }
 
-if (manifest.minimum_chrome_version !== '138') {
-  fail('minimum_chrome_version 应为 138', String(manifest.minimum_chrome_version));
+if (manifest.minimum_chrome_version !== '128') {
+  fail('minimum_chrome_version 应为 128', String(manifest.minimum_chrome_version));
 } else {
-  pass('minimum_chrome_version = 138');
+  pass('minimum_chrome_version = 128');
 }
 
 /* ---------------- 2. manifest 引用完整性 ---------------- */
@@ -114,7 +114,13 @@ const FORBIDDEN = [
   { pattern: /new\s+WebSocket/, name: 'WebSocket' },
   { pattern: /new\s+EventSource/, name: 'EventSource' },
   { pattern: /navigator\.sendBeacon/, name: 'sendBeacon()' },
-  { pattern: /\bimport\s*\(/, name: '动态 import()' }
+  { pattern: /\bimport\s*\(/, name: '动态 import()' },
+  // 只有 api.js 允许引用旧版 AI 命名空间做兜底；其他文件必须走统一抽象层
+  {
+    pattern: /\bwindow\.ai\b/,
+    name: '旧版 AI 命名空间出现在抽象层之外',
+    allowFiles: ['src/content/engine/api.js']
+  }
 ];
 
 const sourceFiles = walk('src', []).filter((file) => file.endsWith('.js'));
@@ -127,6 +133,7 @@ for (const file of sourceFiles) {
     if (text.startsWith('//') || text.startsWith('*') || text.startsWith('/*')) return;
 
     for (const rule of FORBIDDEN) {
+      if (rule.allowFiles && rule.allowFiles.includes(file)) continue;
       if (rule.pattern.test(line)) fail(`${rule.name} 出现在 ${file}:${index + 1}`, text.slice(0, 120));
     }
   });

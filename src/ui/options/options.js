@@ -37,6 +37,8 @@
     pairStatus: $('pair-status'),
     pairBtn: $('btn-pair'),
     pairNote: $('pair-note'),
+    manageBtn: $('btn-manage-languages'),
+    manageNote: $('manage-note'),
     progress: $('pair-progress'),
     progressBar: $('pair-progress-bar'),
     engineStats: $('engine-stats'),
@@ -173,14 +175,14 @@
     const match = navigator.userAgent.match(/Chrome\/(\d+)/);
     const major = match ? Number(match[1]) : 0;
     if (major) {
-      const enough = major >= 138;
+      const enough = major >= 128;
       setText(ui.browser, `Chrome ${major}`, enough ? 'ok' : 'warn');
     } else {
       setText(ui.browser, '未知', 'warn');
     }
 
     if (!capabilities.translator && !capabilities.detector) {
-      ui.note.textContent = '当前环境未暴露内置 AI API：需要 Chrome 138+ 桌面版。';
+      ui.note.textContent = '当前环境未暴露内置 AI API：需要 Chrome 128+ 桌面版（138+ 原生 API，128–137 实验 API）。';
     } else {
       ui.note.textContent = 'API 可用性已确认。模型按语言对独立下载，见下方「语言模型」。';
     }
@@ -420,12 +422,41 @@
     renderStats();
   }
 
+  /**
+   * tabs.create 不需要 "tabs" 权限：该权限只用于读取 Tab 的 url/title 等敏感属性。
+   * 用回调形式包一层，保证能捕获 chrome.runtime.lastError 并给用户明确反馈。
+   */
+  function createTab(properties) {
+    return new Promise((resolve, reject) => {
+      chrome.tabs.create(properties, (tab) => {
+        const lastError = chrome.runtime && chrome.runtime.lastError;
+        if (lastError) reject(new Error(lastError.message));
+        else resolve(tab);
+      });
+    });
+  }
+
+  async function openLanguageManager() {
+    ui.manageBtn.disabled = true;
+    try {
+      await createTab({ url: 'chrome://on-device-translation-internals/' });
+      ui.manageNote.textContent = '已在新标签页打开 Chrome 语言管理。';
+    } catch (err) {
+      ui.manageNote.textContent = `无法打开，请手动访问 chrome://on-device-translation-internals/（${err && err.message ? err.message : '浏览器拒绝'}）`;
+    } finally {
+      ui.manageBtn.disabled = false;
+    }
+  }
+
   function setupModelPanel() {
     ui.detectorBtn.addEventListener('click', () => {
       downloadDetector();
     });
     ui.pairBtn.addEventListener('click', () => {
       downloadPair();
+    });
+    ui.manageBtn.addEventListener('click', () => {
+      openLanguageManager();
     });
 
     for (const node of [ui.modelSource, ui.modelTarget]) {

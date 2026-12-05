@@ -68,10 +68,10 @@
 
   /** 面向用户的中文文案（UI 只展示 message，调试模式才展开 detail） */
   CLT.ERROR_MESSAGES = Object.freeze({
-    E_UNSUPPORTED: '当前浏览器不支持内置 AI 翻译，需要 Chrome 138+ 桌面版',
+    E_UNSUPPORTED: '当前浏览器不支持内置 AI 翻译，需要 Chrome 128+ 桌面版（138+ 原生 API）',
     E_INSECURE_CONTEXT: '该页面不是安全上下文（http），无法调用本地翻译',
     E_PAIR_UNAVAILABLE: '当前设备不支持该语言对',
-    E_NEED_USER_GESTURE: '语言模型尚未下载，请在设置页点击下载',
+    E_NEED_USER_GESTURE: '语言模型尚未下载，请在设置页「语言模型」中下载对应语言对',
     E_DOWNLOAD_FAILED: '语言模型下载失败，请检查网络或磁盘空间后重试',
     E_TRANSLATE_FAILED: '翻译失败，请重试',
     E_QUOTA_EXCEEDED: '文本过长，超出当前模型可处理的长度',
@@ -127,6 +127,19 @@
     PAGE_MAX_CHARS: 120000,
     /** 单次送进模型的字符上限（超长段落按句子切分） */
     PAGE_CHUNK_CHARS: 900,
+    /**
+     * 页面批次：每批最多 20 个单元 / 1000 字符（先到者为准）。
+     * 批内仍按文档顺序串行；批间并发上限 3，避免几百个请求同时压进引擎队列。
+     * 注意 Chrome Translator 内部本身就是串行推理，这里的 3 只是调度上限，
+     * 不是让模型真并行——提高它只会增加排队与超时风险。
+     */
+    PAGE_BATCH_MAX_NODES: 20,
+    PAGE_BATCH_MAX_CHARS: 1000,
+    PAGE_BATCH_CONCURRENCY: 3,
+    /** 单批兜底时限：超时只放弃这一批，不拖垮整页 */
+    PAGE_BATCH_TIMEOUT_MS: 30000,
+    /** 自动检测源语言的兜底时限（create 可能无响应） */
+    PAGE_DETECT_TIMEOUT_MS: 15000,
     /** 动态内容累计翻译上限 */
     PAGE_DYNAMIC_MAX_UNITS: 200,
     /** 动态内容待处理根节点队列上限（防止高频变更把队列撑爆） */
@@ -145,6 +158,8 @@
 
   /**
    * code = UI/设置里使用的语义化标签；api = 传给 Translator API 的 BCP 47 标签。
+   * 这是扩展「可选语言」的唯一来源：Options/Popup 下拉、settings 校验、SW 路由校验、
+   * 模型下载面板都读它；引擎层 API_LANGS 只是 Chrome 能力上限，不能代替这里登记。
    * 注意：Chrome 实现的支持列表只有 zh 与 zh-Hant，没有 zh-Hans，
    * 因此 zh-Hans 在调用引擎前必须规范化为 zh（Phase 2 生效）。
    */
@@ -157,7 +172,8 @@
     { code: 'fr', api: 'fr', label: 'Français' },
     { code: 'de', api: 'de', label: 'Deutsch' },
     { code: 'es', api: 'es', label: 'Español' },
-    { code: 'ru', api: 'ru', label: 'Русский' }
+    { code: 'ru', api: 'ru', label: 'Русский' },
+    { code: 'id', api: 'id', label: 'Bahasa Indonesia' }
   ]);
 
   CLT.getLanguage = function getLanguage(code) {

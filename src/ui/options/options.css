@@ -300,6 +300,12 @@ input[type="checkbox"]:focus-visible {
   background: var(--fill-secondary);
 }
 
+/* 按下即刻反馈：轻微缩放，松手即回弹，不做弹性过冲 */
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: 80ms;
+}
+
 .btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -394,5 +400,15 @@ input[type="checkbox"]:focus-visible {
   input[type="checkbox"],
   input[type="checkbox"]::after {
     transition: none;
+  }
+
+  .btn,
+  .btn:active:not(:disabled) {
+    transform: none;
+    transition: none;
+  }
+
+  .btn:active:not(:disabled) {
+    opacity: 0.8;
   }
 }

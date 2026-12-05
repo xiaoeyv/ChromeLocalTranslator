@@ -71,6 +71,12 @@
     const name = err && err.name ? String(err.name) : '';
     const message = rawMessage(err);
 
+    // Chrome 138 起 QuotaExceededError 是 DOMException 派生接口；
+    // 兼容层同时识别新类与旧式 {name} 形态，避免误归到 TRANSLATE_FAILED。
+    if (CLT.aiApi && CLT.aiApi.isQuotaError(err)) {
+      return create(ERROR_CODES.QUOTA_EXCEEDED, { name, message });
+    }
+
     switch (name) {
       case 'AbortError':
         return create(ERROR_CODES.CANCELLED, { name, message });

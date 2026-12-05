@@ -32,13 +32,13 @@
   const counters = { created: 0, destroyed: 0 };
 
   function isSupported() {
-    return typeof Translator !== 'undefined';
+    return CLT.aiApi.translatorSupported();
   }
 
   function capabilities() {
     return {
       translator: isSupported(),
-      detector: typeof LanguageDetector !== 'undefined',
+      detector: CLT.aiApi.detectorSupported(),
       secureContext: window.isSecureContext !== false
     };
   }
@@ -107,12 +107,6 @@
     return { ok: false, error: errs.toEngineError(err, context).toJSON() };
   }
 
-  function clamp01(value) {
-    const number = Number(value);
-    if (!Number.isFinite(number)) return 0;
-    return Math.min(1, Math.max(0, number));
-  }
-
   async function availability(pair) {
     try {
       assertUsable();
@@ -128,12 +122,9 @@
         });
       }
 
-      const status = await Translator.availability({
-        sourceLanguage: resolved.apiSource,
-        targetLanguage: resolved.apiTarget
-      });
+      const status = await CLT.aiApi.checkAvailability(resolved.apiSource, resolved.apiTarget);
 
-      if (!['available', 'downloadable', 'downloading', 'unavailable'].includes(status)) {
+      if (!CLT.aiApi.AVAILABILITY.has(status)) {
         throw errs.create(ERROR_CODES.INTERNAL, { status }, '引擎返回了未知的可用性状态');
       }
 
@@ -164,33 +155,47 @@
     const task = (async () => {
       assertUsable();
 
-      const createOptions = {
+      const instance = await CLT.aiApi.createTranslator({
         sourceLanguage: resolved.apiSource,
-        targetLanguage: resolved.apiTarget
-      };
-
-      if (typeof opts.onProgress === 'function') {
-        createOptions.monitor = (monitor) => {
-          monitor.addEventListener('downloadprogress', (event) => {
-            try {
-              opts.onProgress({
-                phase: 'downloading',
-                loaded: clamp01(event.loaded),
-                pair: resolved.ui
-              });
-            } catch (err) {
-              console.warn('[CLT] prepare onProgress 回调抛错：', err);
-            }
-          });
-        };
-      }
-
-      const instance = await Translator.create(createOptions);
+        targetLanguage: resolved.apiTarget,
+        signal: opts.signal,
+        onProgress:
+          typeof opts.onProgress === 'function'
+            ? (loaded) => {
+                try {
+                  opts.onProgress({ phase: 'downloading', loaded, pair: resolved.ui });
+                } catch (err) {
+                  console.warn('[CLT] prepare onProgress 回调抛错：', err);
+                }
+              }
+            : undefined
+      });
       counters.created += 1;
       return instance;
-    })().catch((err) => {
+    })().catch(async (err) => {
       // 创建失败必须把池里的占位清掉，否则后续调用会一直复用这个失败的 Promise
       pool.delete(resolved.key);
+
+      // NotSupportedError 可能是「设备不支持这个语言对」，也可能是浏览器层面的能力被禁用
+      // （如 Permissions-Policy）。再探一次 availability 只用于错误分类，
+      // 不拿它当下载门禁——隐私策略会把已下载的语言对伪装成 downloadable。
+      if (err && err.name === 'NotSupportedError') {
+        let pairUnavailable = false;
+        try {
+          const probeStatus = await CLT.aiApi.checkAvailability(resolved.apiSource, resolved.apiTarget);
+          pairUnavailable = probeStatus === 'unavailable';
+        } catch (probeErr) {
+          // 探测失败时保留原始分类，避免把浏览器级故障误报成语言对问题
+        }
+        if (pairUnavailable) {
+          throw errs.create(
+            ERROR_CODES.PAIR_UNAVAILABLE,
+            { name: err.name, message: String(err.message || err), status: 'unavailable' },
+            '当前设备不支持该语言对，请更换语言对'
+          );
+        }
+      }
+
       throw errs.toEngineError(err, 'prepare');
     });
 
@@ -314,12 +319,18 @@
 
       // 页面内 create 应该很快（模型已下载），卡住就按超时处理，避免浮层永远转圈
       const entry = ensureTranslator(pair, {
+        signal: opts.signal,
         timeoutMs: Number.isInteger(opts.createTimeoutMs) ? opts.createTimeoutMs : LIMITS.CREATE_TIMEOUT_MS
       });
       const instance = await entry.promise;
 
       const output = await queue.run(
-        () => (opts.signal ? instance.translate(value, { signal: opts.signal }) : instance.translate(value)),
+        () =>
+          CLT.aiApi.translate(
+            instance,
+            value,
+            opts.signal ? { signal: opts.signal } : undefined
+          ),
         { signal: opts.signal, timeoutMs: opts.timeoutMs }
       );
 
@@ -354,7 +365,7 @@
       pool.delete(key);
       try {
         const instance = await entry.promise;
-        if (instance && typeof instance.destroy === 'function') instance.destroy();
+        CLT.aiApi.destroy(instance);
         counters.destroyed += 1;
         released += 1;
       } catch (err) {
