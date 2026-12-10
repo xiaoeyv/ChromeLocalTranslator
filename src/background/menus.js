@@ -23,9 +23,13 @@
           contexts: ['selection']
         },
         () => {
-          // 重复 id 等情况会写 lastError，读取以消费它，避免控制台噪音
-          if (chrome.runtime.lastError) {
-            console.warn('[CLT] 创建右键菜单失败：', chrome.runtime.lastError.message);
+          // lastError 必须读取以消费；重复 id 是重启/重装时的正常竞态，不当成错误。
+          const message = chrome.runtime.lastError && chrome.runtime.lastError.message;
+          if (!message) return;
+          if (/duplicate/i.test(message)) {
+            console.info('[CLT] 右键菜单已存在，跳过创建：', message);
+          } else {
+            console.warn('[CLT] 创建右键菜单失败：', message);
           }
         }
       );

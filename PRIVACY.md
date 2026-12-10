@@ -20,10 +20,13 @@ ChromeLocalTranslator 的设计前提是：**网页文本不离开你的设备**
 |---|---|---|
 | 你选中的文本（划词） | 送进浏览器内置 `Translator` 做本地翻译 | **否** |
 | 页面中的段落文本（整页翻译） | 同上 | **否** |
+| 页面语言声明（`<html lang>`）与最多 300 字符正文样本 | 仅在开启「页面不是目标语言时自动打开面板」后读取，用于判断是否需要提示 | **否** |
 | 源/目标语言等设置 | 记住你的偏好 | 否（存 `chrome.storage.local`） |
 | 译文缓存 | 避免重复推理 | 否（存扩展 origin 的 IndexedDB） |
 
 扩展**不会**读取：浏览历史、Cookie、密码、表单内容（`input` / `textarea` 被规则排除）、其他标签页内容、剪贴板内容（只在你点击「复制」时写入剪贴板，不读取）。
+
+自动提示只在用户于设置页勾选并同意站点授权后生效；关闭开关会同时撤销该授权，之后不再读取任何页面信息。
 
 ---
 
@@ -53,7 +56,7 @@ Chrome 的 `Translator` / `LanguageDetector` 使用按语言对分发的小型�
 
 | 存储 | 键 | 内容 | 默认清理方式 |
 |---|---|---|---|
-| `chrome.storage.local` | `settings` | 目标语言、源语言、动态内容开关、缓存开关、缓存上限、调试开关 | 设置页可改；卸载扩展即删除 |
+| `chrome.storage.local` | `settings` | 目标语言、源语言、动态内容开关、缓存开关、缓存上限、自动提示开关、调试开关 | 设置页可改；卸载扩展即删除 |
 | IndexedDB（扩展 origin，库名 `clt-cache`） | `v1\|源语言\|目标语言\|原文SHA-256` | 译文、原文哈希、**前 80 字符预览**、体积与时间戳 | 设置页「清空缓存」；容量超限按 LRU 自动淘汰 |
 
 说明：
@@ -73,8 +76,10 @@ Chrome 的 `Translator` / `LanguageDetector` 使用按语言对分发的小型�
 | `storage` | 保存设置并在 Popup / Options / SW 之间同步 | 每次都要重新设置语言 |
 | `scripting` | 用户点击后按需注入内容脚本 | 只能申请全站 host 权限，权限更大 |
 | `activeTab` | 用户点击图标或右键菜单时临时获得当前标签页操作权 | 需要 `<all_urls>`，安装时会出现"读取所有网站数据"警告 |
+| `optional_host_permissions: ["<all_urls>"]`（**可选、默认未授予**） | 仅在用户于设置页开启「页面不是目标语言时自动打开面板」并点击同意后授予，用于在导航完成时读取 `<html lang>` 与一小段正文样本 | 自动提示无法工作（其余功能不受影响） |
 
-**未申请**：`host_permissions`（空）、`tabs`、`clipboardWrite`、`clipboardRead`、`history`、`cookies`、`webRequest`、`debugger`、`unlimitedStorage`、`offscreen`。
+**未申请**：安装时的 `host_permissions`（空）、`tabs`、`clipboardWrite`、`clipboardRead`、`history`、`cookies`、`webRequest`、`debugger`、`unlimitedStorage`、`offscreen`。
+**可选**：`optional_host_permissions`（`<all_urls>`）默认不授予；关闭自动提示开关时会调用 `chrome.permissions.remove` 撤销，也可在 `chrome://extensions` 里手动撤销。
 **未使用**：`web_accessible_resources`（不向网页暴露任何扩展文件）、远程脚本、`eval`。
 
 ---

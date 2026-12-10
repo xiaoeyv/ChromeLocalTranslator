@@ -16,6 +16,8 @@
     cacheEnabled: (v) => typeof v === 'boolean',
     cacheMaxEntries: (v) => Number.isInteger(v) && CLT.LIMITS.CACHE_MAX_ENTRY_OPTIONS.includes(v),
     defaultMode: (v) => v === 'bilingual' || v === 'immersive',
+    translateIframes: (v) => typeof v === 'boolean',
+    autoPrompt: (v) => typeof v === 'boolean',
     debug: (v) => typeof v === 'boolean'
   };
 
@@ -44,7 +46,23 @@
     try {
       const stored = await chrome.storage.local.get(STORAGE_KEY);
       const saved = stored && stored[STORAGE_KEY] ? stored[STORAGE_KEY] : {};
-      return { ...CLT.DEFAULT_SETTINGS, ...saved };
+      const merged = { ...CLT.DEFAULT_SETTINGS, ...saved };
+
+      // v1 的 defaultMode 默认值是 bilingual，且任何一次设置写入都会把它存进 storage，
+      // 无法区分「用户主动选了双语」与「只是沿用旧默认值」。这里按发布决定一次性迁移到沉浸；
+      // 用户之后仍可在设置页改回双语，version=2 后不会再次被迁移。
+      const savedVersion = Number(saved.version) || 1;
+      if (savedVersion < CLT.DEFAULT_SETTINGS.version) {
+        if (merged.defaultMode === 'bilingual') merged.defaultMode = 'immersive';
+        merged.version = CLT.DEFAULT_SETTINGS.version;
+        try {
+          await chrome.storage.local.set({ [STORAGE_KEY]: merged });
+        } catch (err) {
+          // 持久化失败不影响本次返回，下次读取会再试
+        }
+      }
+
+      return merged;
     } catch (err) {
       console.warn('[CLT] 读取设置失败，回退默认值：', err);
       return { ...CLT.DEFAULT_SETTINGS };

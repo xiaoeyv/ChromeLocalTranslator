@@ -17,7 +17,15 @@ const state = {
   onMessage: [],
   onInstalled: [],
   onStartup: [],
-  onClicked: []
+  onClicked: [],
+  onUpdated: [],
+  createdTabs: [],
+  /** 自动提示用：可选站点权限是否已授予 */
+  hostAccess: false,
+  /** action.openPopup 调用次数 */
+  popups: 0,
+  /** 自动提示用：executeScript 注入函数返回的页面信息 */
+  pageInfo: null
 };
 
 const chrome = {
@@ -44,6 +52,11 @@ const chrome = {
     }
   },
   tabs: {
+    onUpdated: { addListener: (fn) => state.onUpdated.push(fn) },
+    create: (props, cb) => {
+      state.createdTabs.push(props);
+      if (cb) cb({ id: 42 });
+    },
     sendMessage: async (tabId, msg) => {
       if (!state.injected) {
         throw new Error('Could not establish connection. Receiving end does not exist.');
@@ -55,13 +68,28 @@ const chrome = {
       return { v: 1, id: msg.id, ok: true, data: { state: { status: 'mock', stats: { candidates: 12 } } } };
     }
   },
+  permissions: {
+    contains: async () => state.hostAccess === true,
+    request: async () => state.hostAccess === true,
+    remove: async () => {
+      state.hostAccess = false;
+      return true;
+    }
+  },
+  action: {
+    openPopup: async () => {
+      state.popups += 1;
+    }
+  },
   scripting: {
     executeScript: async () => {
       if (state.injectFails) {
         throw new Error('Cannot access contents of the page. Extension manifest must request permission.');
       }
       state.injected = true;
-      return [{ result: null }];
+      // 自动提示的注入函数返回对象；page.lang 的注入函数返回字符串
+      if (state.pageInfo) return [{ result: state.pageInfo }];
+      return [{ result: state.documentLang || '' }];
     }
   }
 };
@@ -79,7 +107,11 @@ const sandbox = {
   Object,
   Array,
   String,
-  Number
+  Number,
+  Map,
+  Set,
+  RegExp,
+  Error
 };
 sandbox.globalThis = sandbox;
 sandbox.importScripts = (...files) => {
@@ -118,6 +150,37 @@ function check(name, cond, extra) {
 
   const settings = await dispatch(CLT.messages.createRequest('settings.get'), EXTENSION_SENDER);
   check('settings.get 成功且合并默认值', settings.ok && settings.data.targetLang === 'en' && 'sourceLang' in settings.data);
+
+  const savedBeforeMigration = state.saved;
+  state.saved = { version: 1, defaultMode: 'bilingual', targetLang: 'en' };
+  const migrated = await dispatch(CLT.messages.createRequest('settings.get'), EXTENSION_SENDER);
+  check(
+    'v1 默认双语设置一次性迁移为沉浸式',
+    migrated.ok &&
+      migrated.data.defaultMode === 'immersive' &&
+      migrated.data.version === 2 &&
+      state.saved.defaultMode === 'immersive',
+    migrated.data
+  );
+  state.saved = savedBeforeMigration;
+
+  state.documentLang = 'id-ID';
+  const pageLang = await dispatch(
+    CLT.messages.createRequest('page.lang', { tabId: 1 }),
+    EXTENSION_SENDER
+  );
+  check(
+    'page.lang 读取 DOM lang 并判断支持',
+    pageLang.ok &&
+      pageLang.data.raw === 'id-ID' &&
+      pageLang.data.code === 'id' &&
+      pageLang.data.label === 'Bahasa Indonesia' &&
+      pageLang.data.extensionSupported === true &&
+      pageLang.data.apiSupported === true,
+    pageLang.data
+  );
+  state.documentLang = '';
+  state.injected = false;
 
   const setFromCs = await dispatch(
     CLT.messages.createRequest('settings.set', { targetLang: 'ja' }),
@@ -198,7 +261,7 @@ function check(name, cond, extra) {
   );
   check(
     '非法 mode 回落到设置默认模式',
-    state.forwarded[0] && state.forwarded[0].payload.mode === 'bilingual',
+    state.forwarded[0] && state.forwarded[0].payload.mode === 'immersive',
     state.forwarded[0] && state.forwarded[0].payload
   );
   check(
@@ -268,6 +331,123 @@ function check(name, cond, extra) {
 
   const badEnvelope = await dispatch({ v: 99, id: 'a', type: 'settings.get' }, EXTENSION_SENDER);
   check('非法协议版本被拒绝', !badEnvelope.ok && badEnvelope.error.code === 'E_BAD_REQUEST');
+
+  const downloadReq = CLT.messages.createRequest('ui.downloadModels', {
+    models: [
+      { kind: 'pair', source: 'en', target: 'zh-Hans' },
+      { kind: 'detector' },
+      { kind: 'pair', source: 'en', target: 'zh-Hans' }
+    ]
+  });
+  const downloadRes = await dispatch(downloadReq, EXTENSION_SENDER);
+  check('一键下载消息返回去重后的模型数', downloadRes.ok && downloadRes.data.count === 2, downloadRes);
+  check(
+    '一键下载打开带编码参数的 Options',
+    state.createdTabs.length === 1 &&
+      state.createdTabs[0].url ===
+        `${EXT}src/ui/options/options.html?download=${encodeURIComponent('en>zh-Hans,d')}`,
+    state.createdTabs
+  );
+
+  /* ---------- 自动提示：页面语言 ≠ 目标语言时打开面板 ---------- */
+
+  const setAutoPrompt = await dispatch(
+    CLT.messages.createRequest('settings.set', { autoPrompt: true }),
+    EXTENSION_SENDER
+  );
+  check(
+    'autoPrompt 可通过设置校验并持久化',
+    setAutoPrompt.ok && setAutoPrompt.data.settings.autoPrompt === true,
+    setAutoPrompt.data
+  );
+  const badAutoPrompt = await dispatch(
+    CLT.messages.createRequest('settings.set', { autoPrompt: 'yes' }),
+    EXTENSION_SENDER
+  );
+  check(
+    'autoPrompt 非布尔值被拒绝',
+    badAutoPrompt.ok && badAutoPrompt.data.rejected.some((item) => item.key === 'autoPrompt'),
+    badAutoPrompt.data
+  );
+
+  check('SW 注册了 tabs.onUpdated（自动提示）', state.onUpdated.length === 1);
+  state.injectFails = false;
+  state.popups = 0;
+  state.hostAccess = true;
+  state.saved = { ...CLT.DEFAULT_SETTINGS, targetLang: 'zh-Hans', autoPrompt: true };
+
+  state.pageInfo = { lang: 'en-US', translated: false, sample: '' };
+  const autoOpened = await CLT.bg.maybePromptForTab(7, 'https://example.com/docs');
+  check('语言不同 → 打开 Popup', autoOpened.prompted === true && state.popups === 1, {
+    autoOpened,
+    popups: state.popups
+  });
+
+  state.pageInfo = { lang: 'zh-CN', translated: false, sample: '' };
+  const sameLang = await CLT.bg.maybePromptForTab(7, 'https://example.com/zh');
+  check('已是目标语言 → 不打开', sameLang.prompted === false && state.popups === 1, sameLang);
+
+  state.pageInfo = { lang: 'en', translated: true, sample: '' };
+  const alreadyTranslated = await CLT.bg.maybePromptForTab(7, 'https://example.com/done');
+  check(
+    '已翻译页面 → 不打开',
+    alreadyTranslated.prompted === false && alreadyTranslated.reason === 'target-language',
+    alreadyTranslated
+  );
+
+  state.hostAccess = false;
+  state.pageInfo = { lang: 'en', translated: false, sample: '' };
+  const noPermission = await CLT.bg.maybePromptForTab(7, 'https://example.com/no-perm');
+  check(
+    '未授权站点权限 → 不注入也不打开',
+    noPermission.prompted === false && noPermission.reason === 'no-permission' && state.popups === 1,
+    noPermission
+  );
+
+  state.hostAccess = true;
+  state.saved = { ...CLT.DEFAULT_SETTINGS, targetLang: 'zh-Hans', autoPrompt: false };
+  const disabled = await CLT.bg.maybePromptForTab(7, 'https://example.com/off');
+  check('设置关闭 → 不打开', disabled.prompted === false && disabled.reason === 'disabled', disabled);
+
+  state.saved = { ...CLT.DEFAULT_SETTINGS, targetLang: 'zh-Hans', autoPrompt: true };
+  const badUrl = await CLT.bg.maybePromptForTab(7, 'chrome://settings');
+  check('非网页 URL → 不打开', badUrl.prompted === false && badUrl.reason === 'url', badUrl);
+
+  state.pageInfo = { lang: '', translated: false, sample: 'Dear support team, I cannot log in.' };
+  const sampledLatin = await CLT.bg.maybePromptForTab(7, 'https://example.com/no-lang');
+  check(
+    '无 lang 的英文页面（目标中文）→ 打开',
+    sampledLatin.prompted === true && state.popups === 2,
+    { sampledLatin, popups: state.popups }
+  );
+
+  state.pageInfo = { lang: '', translated: false, sample: '这是一段中文正文，用来验证不会重复提示。' };
+  const sampledZh = await CLT.bg.maybePromptForTab(7, 'https://example.com/zh-no-lang');
+  check('无 lang 的中文页面 → 不打开', sampledZh.prompted === false, sampledZh);
+
+  state.pageInfo = { lang: 'fr', translated: false, sample: '' };
+  const beforeEvents = state.popups;
+  CLT.bg.handleTabUpdated(8, { status: 'complete' }, { active: false, url: 'https://example.com/bg' });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  check('后台标签页完成加载时不弹', state.popups === beforeEvents, state.popups);
+
+  CLT.bg.handleTabUpdated(
+    9,
+    { status: 'complete', url: 'https://example.com/a' },
+    { active: true, url: 'https://example.com/a' }
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  CLT.bg.handleTabUpdated(
+    9,
+    { status: 'complete', url: 'https://example.com/a' },
+    { active: true, url: 'https://example.com/a' }
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  check('同一次导航只弹一次（去重）', state.popups === beforeEvents + 1, state.popups);
+
+  state.hostAccess = false;
+  state.pageInfo = null;
+  state.saved = { ...CLT.DEFAULT_SETTINGS, targetLang: 'en' };
 
   let failed = 0;
   for (const item of results) {

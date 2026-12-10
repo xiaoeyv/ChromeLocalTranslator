@@ -26,7 +26,10 @@
     source: $('source-lang'),
     target: $('target-lang'),
     defaultMode: $('default-mode'),
+    autoPrompt: $('auto-prompt'),
+    autoPromptNote: $('auto-prompt-note'),
     dynamic: $('dynamic-content'),
+    translateIframes: $('translate-iframes'),
     debug: $('debug'),
     saveState: $('save-state'),
     modelSource: $('model-source'),
@@ -46,7 +49,13 @@
     cacheNote: $('cache-note'),
     cacheEnabled: $('cache-enabled'),
     cacheMax: $('cache-max'),
-    clearCache: $('btn-clear-cache')
+    clearCache: $('btn-clear-cache'),
+    batchPanel: $('batch-download'),
+    batchList: $('batch-list'),
+    batchBtn: $('btn-batch-download'),
+    batchProgress: $('batch-progress'),
+    batchProgressBar: $('batch-progress-bar'),
+    batchNote: $('batch-note')
   };
 
   const send = (type, payload) =>
@@ -69,8 +78,20 @@
   const ctx = {
     settings: { ...CLT.DEFAULT_SETTINGS },
     detectorBusy: false,
-    pairBusy: false
+    pairBusy: false,
+    /** Popup/划词卡片带过来的缺失模型；只有这里能在用户点击时驱动 create() */
+    batchModels: [],
+    batchItems: new Map(),
+    batchBusy: false
   };
+
+  /** 自动提示用到的可选站点权限（与 manifest.optional_host_permissions 一致） */
+  const HOST_ORIGINS = ['<all_urls>'];
+  const AUTO_PROMPT_BASE_NOTE =
+    '需要授权读取页面语言（只读取 <html lang> 与一小段正文样本，不离开本机，也不上传）。未授权时该功能保持关闭，其他行为不变。';
+  const AUTO_PROMPT_ON_NOTE =
+    '已授权：页面语言与目标语言不同时会自动打开面板；可随时关闭，关闭时会撤销站点授权。';
+  const AUTO_PROMPT_OFF_NOTE = '已关闭自动提示，其他功能不受影响。';
 
   let saveTimer = null;
   let flashTimer = null;
@@ -114,7 +135,13 @@
 
   function renderStats() {
     const stats = CLT.engine.stats();
-    ui.engineStats.textContent = `engine: ${stats.poolSize} 个实例 · 队列 ${stats.queue ? stats.queue.pending : 0} 待处理 · 已创建 ${stats.created} / 已释放 ${stats.destroyed}`;
+    const queue = stats.queue || {};
+    const tokens =
+      typeof queue.tokens === 'number' && queue.capacity
+        ? ` · 令牌 ${queue.tokens}/${queue.capacity}`
+        : '';
+    const dedupe = queue.dedupeHits ? ` · 去重 ${queue.dedupeHits}` : '';
+    ui.engineStats.textContent = `engine: ${stats.poolSize} 个实例 · 队列 ${queue.pending || 0} 待处理${tokens}${dedupe} · 已创建 ${stats.created} / 已释放 ${stats.destroyed}`;
   }
 
   /* ---------- 缓存 ---------- */
@@ -182,9 +209,9 @@
     }
 
     if (!capabilities.translator && !capabilities.detector) {
-      ui.note.textContent = '当前环境未暴露内置 AI API：需要 Chrome 128+ 桌面版（138+ 原生 API，128–137 实验 API）。';
+      ui.note.textContent = '当前环境无法使用：需要 Chrome 128+ 桌面版（138+ 原生 API，128–137 实验 API）。';
     } else {
-      ui.note.textContent = 'API 可用性已确认。模型按语言对独立下载，见下方「语言模型」。';
+      ui.note.textContent = 'API 可用。在下方「语言模型」下载模型使用。';
     }
   }
 
@@ -238,6 +265,8 @@
       : CLT.DEFAULT_SETTINGS.defaultMode;
 
     ui.dynamic.checked = !!settings.dynamicContent;
+    ui.translateIframes.checked = settings.translateIframes === true;
+    ui.autoPrompt.checked = settings.autoPrompt === true;
     ui.debug.checked = !!settings.debug;
     ui.cacheEnabled.checked = settings.cacheEnabled !== false;
     ui.cacheMax.value = String(settings.cacheMaxEntries || CLT.DEFAULT_SETTINGS.cacheMaxEntries);
@@ -253,7 +282,9 @@
       sourceLang: ui.source.value,
       targetLang: ui.target.value,
       defaultMode: ui.defaultMode.value,
+      autoPrompt: ui.autoPrompt.checked,
       dynamicContent: ui.dynamic.checked,
+      translateIframes: ui.translateIframes.checked,
       cacheEnabled: ui.cacheEnabled.checked,
       cacheMaxEntries: Number(ui.cacheMax.value),
       debug: ui.debug.checked
@@ -346,7 +377,7 @@
     if (status === 'available') {
       ui.pairBtn.disabled = true;
       ui.pairBtn.textContent = '已就绪';
-      ui.pairNote.textContent = `${CLT.lang.label(pair.source)} → ${CLT.lang.label(pair.target)}：模型已就绪，网页内可直接划词翻译。`;
+      ui.pairNote.textContent = `${CLT.lang.label(pair.source)} → ${CLT.lang.label(pair.target)}：模型已就绪`;
       return;
     }
     if (status === 'unavailable') {
@@ -422,6 +453,180 @@
     renderStats();
   }
 
+  /* ---------- 缺失模型批量下载 ---------- */
+
+  function setBatchProgress(value) {
+    const percent = Math.round(Math.min(1, Math.max(0, value)) * 100);
+    ui.batchProgress.hidden = false;
+    ui.batchProgressBar.style.width = `${percent}%`;
+  }
+
+  function hideBatchProgress() {
+    ui.batchProgress.hidden = true;
+    ui.batchProgressBar.style.width = '0%';
+  }
+
+  /**
+   * 读取 Popup / 划词卡片经 SW 传来的缺失列表。
+   * 解码函数只接受白名单语言码，所以 URL 参数即使被手改也不会变成任意内容。
+   */
+  function readBatchRequest() {
+    try {
+      const raw = new URLSearchParams(location.search).get('download');
+      return CLT.decodeMissingModels(raw);
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function setupBatchDownload() {
+    const models = readBatchRequest();
+    if (!models.length) return;
+
+    ctx.batchModels = models;
+    ui.batchPanel.hidden = false;
+    ui.batchList.textContent = '';
+    ctx.batchItems.clear();
+
+    for (const model of models) {
+      const item = document.createElement('li');
+      item.textContent = `${CLT.missingModelLabel(model)} · 待下载`;
+      ui.batchList.appendChild(item);
+      ctx.batchItems.set(CLT.missingModelKey(model), item);
+    }
+
+    // 让下方的单语言对面板也指向列表里的第一个语言对，方便核对状态
+    const firstPair = models.find((model) => model.kind === 'pair');
+    if (firstPair) {
+      ui.modelSource.value = firstPair.source;
+      ui.modelTarget.value = firstPair.target;
+    }
+
+    ui.batchBtn.addEventListener('click', () => {
+      downloadAllMissing().catch((err) => {
+        ui.batchNote.textContent = `批量下载中断：${String((err && err.message) || err)}`;
+        ctx.batchBusy = false;
+        ui.batchBtn.disabled = false;
+        ui.batchBtn.textContent = '重新下载';
+      });
+    });
+  }
+
+  function readableError(err) {
+    if (!err) return '未知错误';
+    if (typeof err === 'string') return err;
+    if (err.code) return `${err.code}: ${err.message || err.detail || ''}`.trim();
+    if (err.message) return err.message;
+    return String(err);
+  }
+
+  /**
+   * 必须在点击回调的同步部分调用：Chrome 要的是 transient user activation，
+   * 不是 sticky activation。前面任何 await 都可能把它耗尽。
+   */
+  function primeOne(model, onProgress) {
+    const report = (event) => {
+      if (event.phase === 'downloading') onProgress(event.loaded);
+      if (event.phase === 'ready') onProgress(1);
+    };
+    try {
+      if (model.kind === 'detector') {
+        return CLT.detector.prime({ onProgress: report });
+      }
+      return CLT.engine.prime(
+        { source: model.source, target: model.target },
+        { onProgress: report }
+      );
+    } catch (err) {
+      return Promise.resolve({ ok: false, error: { message: readableError(err) } });
+    }
+  }
+
+  /**
+   * 单个用户点击驱动整批下载：先同步 prime 全部模型，再等待结果。
+   * 旧实现串行 await prepare()，第二个及之后的 create() 已失去 transient activation，
+   * 直接抛 NotAllowedError —— 表现为「第一项秒成功，后面的秒失败」。
+   */
+  async function downloadAllMissing() {
+    if (ctx.batchBusy || !ctx.batchModels.length) return;
+    ctx.batchBusy = true;
+    ui.batchBtn.disabled = true;
+    ui.batchBtn.textContent = '下载中…';
+    setBatchProgress(0);
+
+    const total = ctx.batchModels.length;
+    const loaded = new Array(total).fill(0);
+    const labelOf = (index) => CLT.missingModelLabel(ctx.batchModels[index]);
+    const itemOf = (index) => ctx.batchItems.get(CLT.missingModelKey(ctx.batchModels[index]));
+    const updateProgress = () =>
+      setBatchProgress(loaded.reduce((sum, value) => sum + value, 0) / total);
+
+    for (let i = 0; i < total; i += 1) {
+      const item = itemOf(i);
+      if (item) {
+        item.dataset.tone = 'warn';
+        item.textContent = `${labelOf(i)} · 下载中`;
+      }
+    }
+    ui.batchNote.textContent = `正在准备 ${total} 个模型…`;
+
+    // 关键：这个 map 必须在同一个同步任务里跑完，不能夹任何 await
+    const pending = ctx.batchModels.map((model, index) =>
+      primeOne(model, (value) => {
+        loaded[index] = Math.min(1, Math.max(0, Number(value) || 0));
+        updateProgress();
+      })
+    );
+
+    let done = 0;
+    let failed = 0;
+    const failures = [];
+
+    const succeed = (index) => {
+      done += 1;
+      loaded[index] = 1;
+      const item = itemOf(index);
+      if (item) {
+        item.dataset.tone = 'ok';
+        item.textContent = `${labelOf(index)} · 已完成`;
+      }
+    };
+    const failItem = (index, err) => {
+      failed += 1;
+      const reason = readableError(err);
+      failures.push(`${labelOf(index)}：${reason}`);
+      const item = itemOf(index);
+      if (item) {
+        item.dataset.tone = 'danger';
+        item.textContent = `${labelOf(index)} · 失败`;
+        item.title = reason;
+      }
+      console.warn('[CLT] 缺失模型下载失败：', labelOf(index), reason);
+    };
+
+    await Promise.all(
+      pending.map((promise, index) =>
+        Promise.resolve(promise).then(
+          (result) => (result && result.ok ? succeed(index) : failItem(index, result && result.error)),
+          (err) => failItem(index, err)
+        )
+      )
+    );
+
+    updateProgress();
+    ctx.batchBusy = false;
+    ui.batchBtn.disabled = false;
+    ui.batchBtn.textContent = failed ? '重新下载失败项' : '已全部下载';
+    ui.batchNote.textContent = failures.length
+      ? `已完成 ${done}/${total}，失败：${failures.join('；')}。进度也可在下方「语言模型」面板查看。`
+      : `已完成 ${done}/${total}。进度也可在下方「语言模型」面板查看。`;
+    if (done === total) setBatchProgress(1);
+
+    await refreshDetector();
+    await refreshPair();
+    renderStats();
+  }
+
   /**
    * tabs.create 不需要 "tabs" 权限：该权限只用于读取 Tab 的 url/title 等敏感属性。
    * 用回调形式包一层，保证能捕获 chrome.runtime.lastError 并给用户明确反馈。
@@ -440,7 +645,7 @@
     ui.manageBtn.disabled = true;
     try {
       await createTab({ url: 'chrome://on-device-translation-internals/' });
-      ui.manageNote.textContent = '已在新标签页打开 Chrome 语言管理。';
+      // ui.manageNote.textContent = '已在新标签页打开 Chrome 语言管理。';
     } catch (err) {
       ui.manageNote.textContent = `无法打开，请手动访问 chrome://on-device-translation-internals/（${err && err.message ? err.message : '浏览器拒绝'}）`;
     } finally {
@@ -478,6 +683,80 @@
     }
   }
 
+  /* ---------- 自动提示（可选站点权限） ---------- */
+
+  function hasPermissionsApi() {
+    return !!chrome.permissions && typeof chrome.permissions.contains === 'function';
+  }
+
+  async function hostAccessGranted() {
+    if (!hasPermissionsApi()) return false;
+    try {
+      return (await chrome.permissions.contains({ origins: HOST_ORIGINS })) === true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /** 回读权限：设置里开着但权限被撤销时，UI 必须回到"关闭"，避免显示一个不会生效的开关 */
+  async function refreshAutoPrompt() {
+    const granted = await hostAccessGranted();
+    if (!ui.autoPrompt.checked) {
+      ui.autoPromptNote.textContent = granted ? AUTO_PROMPT_OFF_NOTE : AUTO_PROMPT_BASE_NOTE;
+      return;
+    }
+    if (!granted) {
+      ui.autoPrompt.checked = false;
+      ui.autoPromptNote.textContent =
+        '授权已失效（可能在 chrome://extensions 里被撤销），请重新勾选并允许访问站点。';
+      return;
+    }
+    ui.autoPromptNote.textContent = AUTO_PROMPT_ON_NOTE;
+  }
+
+  /**
+   * 勾选时才申请站点权限
+   *
+   * chrome.permissions.request 必须落在用户手势的同一个同步任务里：
+   * 这里在 change 回调中直接调用，前面不能夹 await，否则请求会被拒绝。
+   * 拒绝后把复选框回滚，绝不把 autoPrompt=true 存进去。
+   */
+  function setupAutoPrompt() {
+    if (!ui.autoPrompt) return;
+
+    ui.autoPrompt.addEventListener('change', async () => {
+      if (ui.autoPrompt.checked) {
+        let granted = false;
+        if (hasPermissionsApi() && typeof chrome.permissions.request === 'function') {
+          try {
+            granted = (await chrome.permissions.request({ origins: HOST_ORIGINS })) === true;
+          } catch (err) {
+            granted = false;
+          }
+        }
+        if (!granted) {
+          ui.autoPrompt.checked = false;
+          ui.autoPromptNote.textContent = '未获得站点授权，自动提示保持关闭；下次勾选时可以再试。';
+          flashSave('未授权，已保持关闭', 'danger');
+          return;
+        }
+        ui.autoPromptNote.textContent = AUTO_PROMPT_ON_NOTE;
+      } else {
+        if (hasPermissionsApi() && typeof chrome.permissions.remove === 'function') {
+          try {
+            await chrome.permissions.remove({ origins: HOST_ORIGINS });
+          } catch (err) {
+            // 撤销失败不影响关闭：SW 会先看 autoPrompt 开关
+          }
+        }
+        ui.autoPromptNote.textContent = '已关闭自动提示，并撤销了站点授权。';
+      }
+      await persist();
+    });
+
+    refreshAutoPrompt().catch(() => {});
+  }
+
   /**
    * 统一绑定持久化
    *
@@ -489,11 +768,13 @@
    * 通过 MODEL_ONLY 显式排除，并由各自的 change 处理刷新模型状态。
    */
   const MODEL_ONLY = new Set([ui.modelSource, ui.modelTarget]);
+  /** 自动提示开关要等权限申请结果，自己负责保存，不能被通用绑定抢先写进 true */
+  const PERMISSION_ONLY = new Set([ui.autoPrompt]);
 
   function bindPersistControls() {
     for (const node of Object.values(ui)) {
       if (!node || typeof node.addEventListener !== 'function') continue;
-      if (MODEL_ONLY.has(node)) continue;
+      if (MODEL_ONLY.has(node) || PERMISSION_ONLY.has(node)) continue;
 
       const tag = String(node.tagName || '').toUpperCase();
       if (tag !== 'SELECT' && tag !== 'INPUT') continue;
@@ -515,8 +796,11 @@
     const res = await send(MSG_TYPES.SETTINGS_GET);
     ctx.settings = res.ok ? { ...CLT.DEFAULT_SETTINGS, ...res.data } : { ...CLT.DEFAULT_SETTINGS };
     applySettings(ctx.settings);
+    // 必须在 applySettings 之后：它会重置模型下拉，批量入口要覆盖成缺失列表里的语言对
+    setupBatchDownload();
 
     bindPersistControls();
+    setupAutoPrompt();
 
     ui.target.addEventListener('change', () => {
       ui.modelTarget.value = ui.target.value;

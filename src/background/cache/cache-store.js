@@ -197,7 +197,8 @@
       const maintenance = await evictIfNeeded(putBatches % BYTE_CHECK_EVERY === 0);
       return { stored: records.length, evicted: maintenance.evicted, pruned: maintenance.pruned };
     } catch (err) {
-      console.warn('[CLT] 缓存写入失败（忽略）：', err && err.message);
+      // 缓存写入是非关键路径：失败后翻译照常进行，不值得在控制台报警告。
+      console.info('[CLT] 缓存写入失败（忽略）：', err && err.message);
       return { stored: 0, evicted: 0, degraded: true };
     }
   }

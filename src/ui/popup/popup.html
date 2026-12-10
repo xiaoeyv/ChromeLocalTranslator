@@ -33,24 +33,50 @@
 
   <section class="card">
     <div class="pair">
-      <span class="pair-lang" id="source-lang">自动检测</span>
+      <span class="pair-lang" id="source-lang">读取页面语言…</span>
       <span class="pair-arrow" aria-hidden="true">→</span>
       <span class="pair-lang" id="target-lang">简体中文</span>
     </div>
     <div class="mode-switch" role="group" aria-label="展示模式">
-      <button class="mode-btn" id="mode-bilingual" type="button" data-mode="bilingual" aria-pressed="true">
-        双语对照
-      </button>
-      <button class="mode-btn" id="mode-immersive" type="button" data-mode="immersive" aria-pressed="false">
+      <button class="mode-btn" id="mode-immersive" type="button" data-mode="immersive" aria-pressed="true">
         沉浸式
+      </button>
+      <button class="mode-btn" id="mode-bilingual" type="button" data-mode="bilingual" aria-pressed="false">
+        双语对照
       </button>
     </div>
 
     <button class="btn btn-primary" id="btn-translate" type="button">翻译当前页面</button>
     <button class="btn btn-secondary" id="btn-restore" type="button" disabled>恢复原文</button>
+
+    <div class="protect-row">
+      <div class="protect-copy">
+        <span class="label">划词保护模式</span>
+        <span class="hint" id="protect-hint">读取中…</span>
+      </div>
+      <button
+        class="switch"
+        id="btn-protect"
+        type="button"
+        role="switch"
+        aria-checked="false"
+        aria-label="划词保护模式"
+        disabled
+      ></button>
+    </div>
   </section>
 
   <p class="status" id="status" role="status" aria-live="polite"></p>
+
+  <section class="card missing-card" id="missing-models" hidden>
+    <div class="row">
+      <span class="label">尚未下载的语言模型</span>
+      <span class="badge" data-tone="warn">未就绪</span>
+    </div>
+    <ul class="missing-list" id="missing-list"></ul>
+    <button class="btn btn-primary" id="btn-download-missing" type="button">一键下载缺失模型</button>
+    <p class="hint" id="missing-hint">下载进度可在下方「偏好设置与模型管理」查看。</p>
+  </section>
 
   <footer class="footer">
     <a href="#" id="open-options">偏好设置与模型管理</a>

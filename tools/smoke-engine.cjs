@@ -16,6 +16,8 @@ const state = {
   createCalls: 0,
   createError: null,
   hangCreate: false,
+  /** 创建是否尊重 options.signal：模拟真实 API 对共享实例创建传入 signal 时的行为 */
+  createHonorsSignal: false,
   translateError: null,
   translateDelay: 4,
   concurrent: 0,
@@ -90,6 +92,12 @@ sandbox.Translator = {
     state.createCalls += 1;
     return new Promise((resolve, reject) => {
       if (state.hangCreate) return; // 模拟 create 永远不 settle
+      if (state.createHonorsSignal && options && options.signal && options.signal.aborted) {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+        return;
+      }
       if (state.createError) {
         reject(state.createError);
         return;
@@ -114,15 +122,50 @@ sandbox.LanguageDetector = {
   async availability() {
     return state.detectorStatus;
   },
-  async create() {
-    return {
-      async detect(text) {
+  create(options) {
+    if (state.createHonorsSignal && options && options.signal && options.signal.aborted) {
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      return Promise.reject(err);
+    }
+    if (state.detectorCreateDeferred) {
+      return new Promise((resolve, reject) => {
+        state.detectorCreateResolve = () => {
+          if (state.createHonorsSignal && options && options.signal && options.signal.aborted) {
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+            return;
+          }
+          resolve({
+            async detect(text, options) {
+              if (options && options.signal && options.signal.aborted) {
+                const err = new Error('aborted');
+                err.name = 'AbortError';
+                throw err;
+              }
+              return state.detectImpl(text);
+            },
+            destroy() {
+              state.detectorDestroyed = true;
+            }
+          });
+        };
+      });
+    }
+    return Promise.resolve({
+      async detect(text, options) {
+        if (options && options.signal && options.signal.aborted) {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          throw err;
+        }
         return state.detectImpl(text);
       },
       destroy() {
         state.detectorDestroyed = true;
       }
-    };
+    });
   }
 };
 
@@ -134,6 +177,7 @@ const FILES = [
   'src/content/engine/api.js',
   'src/content/engine/errors.js',
   'src/content/engine/queue.js',
+  'src/content/engine/scheduler.js',
   'src/content/engine/detector.js',
   'src/content/engine/engine.js'
 ];
@@ -201,6 +245,21 @@ function namedError(name, message) {
   check('进度单调不减且落在 [0,1]', loaded.every((v, i) => v >= 0 && v <= 1 && (i === 0 || v >= loaded[i - 1])));
   check('prepare 只调用一次 create', state.createCalls === 1);
 
+  /* ---------- 3.5 prime：点击回调里同步进入 create ---------- */
+  state.createCalls = 0;
+  let primeSyncCalls = -1;
+  const primeInClick = () => {
+    const before = state.createCalls;
+    const promise = engine.prime({ source: 'en', target: 'fr' });
+    // 必须在同一个同步任务里已经调用 create，否则用户激活已经耗尽
+    primeSyncCalls = state.createCalls - before;
+    return promise;
+  };
+  const primePromise = primeInClick();
+  check('prime 在点击回调内同步触发 create', primeSyncCalls === 1, primeSyncCalls);
+  const primeRes = await primePromise;
+  check('prime 返回可用结果', primeRes.ok && primeRes.data.status === 'available', primeRes);
+
   /* ---------- 4. 并发去重 + 串行 ---------- */
   state.createCalls = 0;
   state.translateCalls = 0;
@@ -223,6 +282,12 @@ function namedError(name, message) {
   res = await engine.translate('hello', { source: 'de', target: 'zh-Hans' });
   check('NotAllowedError → E_NEED_USER_GESTURE', !res.ok && res.error.code === 'E_NEED_USER_GESTURE');
   check('NEED_USER_GESTURE 可重试', res.error.retryable === true);
+  check(
+    '未下载提示带语言对（%s 已填）',
+    res.error.message === '语言模型 Deutsch → 简体中文 尚未下载，请在设置页「语言模型」中下载对应语言对',
+    res.error.message
+  );
+  check('提示里不残留字面 %s', !res.error.message.includes('%s'), res.error.message);
   state.createError = null;
 
   state.createError = namedError('NotSupportedError', 'pair not supported');
@@ -292,6 +357,43 @@ function namedError(name, message) {
   const aborted = await engine.translate('bye', { source: 'es', target: 'zh-Hans' }, { signal: controller.signal });
   check('已取消的 signal → E_CANCELLED', !aborted.ok && aborted.error.code === 'E_CANCELLED');
 
+  /*
+   * 划词竞态回归：新请求取代旧请求时会 abort 旧 controller。
+   * 旧 controller 的 signal 绝不能进入共享的实例创建 Promise，
+   * 否则后一个请求复用它时会莫名拿到 E_CANCELLED（卡片显示「操作已取消」）。
+   */
+  state.createHonorsSignal = true;
+  let createResolve = null;
+  const savedCreate = sandbox.Translator.create;
+  sandbox.Translator.create = function delayedCreate(options) {
+    return new Promise((resolve, reject) => {
+      // 真实 API 在 create() 结算时才检查 signal；必须在这里检查才能覆盖竞态
+      createResolve = () => {
+        if (state.createHonorsSignal && options && options.signal && options.signal.aborted) {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+          return;
+        }
+        resolve(makeTranslatorInstance());
+      };
+    });
+  };
+
+  const firstCtrl = new AbortController();
+  const first = engine.translate('old', { source: 'nl', target: 'zh-Hans' }, { signal: firstCtrl.signal });
+  await sleep(2);
+  firstCtrl.abort(); // 新划词取代旧划词
+  const secondCtrl = new AbortController();
+  const second = engine.translate('new', { source: 'nl', target: 'zh-Hans' }, { signal: secondCtrl.signal });
+  await sleep(2);
+  createResolve();
+  const [oldRes, newRes] = await Promise.all([first, second]);
+  check('被取代的旧划词请求仍被取消', !oldRes.ok && oldRes.error.code === 'E_CANCELLED', oldRes);
+  check('新划词请求不被旧请求的取消污染（不显示「操作已取消」）', newRes.ok, newRes.error);
+  sandbox.Translator.create = savedCreate;
+  state.createHonorsSignal = false;
+
   /* ---------- 7. 销毁 ---------- */
   const before = state.destroyed;
   res = await engine.dispose({ source: 'en', target: 'ja' });
@@ -303,6 +405,31 @@ function namedError(name, message) {
 
   /* ---------- 8. 检测器 ---------- */
   const detector = CLT.detector;
+
+  // prime 必须在点击回调里同步调用 create，否则 transient activation 已经耗尽
+  const savedDetectorCreate = sandbox.LanguageDetector.create;
+  let detectorCreateSync = -1;
+  sandbox.LanguageDetector.create = function wrappedCreate() {
+    detectorCreateSync += 1;
+    return savedDetectorCreate.apply(this, arguments);
+  };
+  detectorCreateSync = 0;
+  const detectorPrimePromise = detector.prime();
+  check('detector.prime 同步触发 create', detectorCreateSync === 1, detectorCreateSync);
+  const detectorPrimeRes = await detectorPrimePromise;
+  check('detector.prime 返回可用', detectorPrimeRes.ok && detectorPrimeRes.data.status === 'available', detectorPrimeRes);
+  sandbox.LanguageDetector.create = savedDetectorCreate;
+
+  check(
+    '无语言标签时兜底文案不带字面 %s',
+    CLT.formatErrorMessage('E_NEED_USER_GESTURE') ===
+      '语言模型尚未下载，请在设置页「语言模型」中下载对应语言对',
+    CLT.formatErrorMessage('E_NEED_USER_GESTURE')
+  );
+  check(
+    '其它错误码文案不受影响',
+    CLT.formatErrorMessage('E_TIMEOUT') === CLT.ERROR_MESSAGES.E_TIMEOUT
+  );
 
   let detected = await detector.detect('这是一段中文文本，用于测试。');
   check('检测 zh 并映射到 zh-Hans', detected.ok && detected.data.lang === 'zh-Hans' && detected.data.reliable === true);
@@ -350,10 +477,49 @@ function namedError(name, message) {
     source.data || source.error
   );
 
+  state.detectImpl = () => [{ detectedLanguage: 'ja', confidence: 0.93 }];
+  source = await detector.resolveSource('日本語のページです', { target: 'zh-Hans' });
+  check(
+    '假名文本对中文目标不再判为同语言',
+    source.ok && source.data.lang === 'ja' && source.data.sameLanguage !== true,
+    source.data || source.error
+  );
+
+  state.detectImpl = () => [{ detectedLanguage: 'zh', confidence: 0.93 }];
+  source = await detector.resolveSource('中文内容', { target: 'ja' });
+  check(
+    '中文文本对日文目标不再判为同语言',
+    source.ok && source.data.lang === 'zh-Hans' && source.data.sameLanguage !== true,
+    source.data || source.error
+  );
+
   state.detectImpl = () => [{ detectedLanguage: 'zh', confidence: 0.93 }];
   source = await detector.resolveSource('这是一段中文');
   check('高置信度走检测结果', source.ok && source.data.lang === 'zh-Hans' && source.data.strategy === 'detected');
 
+  // 划词检测竞态：共享的检测器创建 Promise 不能被前一次请求的 signal 取消
+  await detector.dispose(); // 清掉上面测试留下的实例，重新走创建路径
+  state.createHonorsSignal = true;
+  state.detectorCreateDeferred = true;
+  const detFirstCtrl = new AbortController();
+  const detFirst = detector.detect('old text', { signal: detFirstCtrl.signal });
+  await sleep(2);
+  detFirstCtrl.abort();
+  const detSecondCtrl = new AbortController();
+  const detSecond = detector.detect('new text', { signal: detSecondCtrl.signal });
+  await sleep(2);
+  state.detectorCreateResolve();
+  const [detOldRes, detNewRes] = await Promise.all([detFirst, detSecond]);
+  check('被取代的旧检测请求仍被取消', !detOldRes.ok && detOldRes.error.code === 'E_CANCELLED', detOldRes);
+  check(
+    '新划词检测不被旧请求取消污染',
+    detNewRes.ok && detNewRes.data.reliable === true,
+    detNewRes.error || detNewRes.data
+  );
+  state.detectorCreateDeferred = false;
+  state.createHonorsSignal = false;
+
+  state.detectorDestroyed = false;
   await detector.dispose();
   check('检测器 dispose 调用 destroy', state.detectorDestroyed === true);
 

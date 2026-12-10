@@ -14,32 +14,54 @@
     return `req_${Date.now().toString(36)}_${seq}`;
   }
 
-  function createRequest(type, payload) {
-    return {
-      v: PROTOCOL_VERSION,
-      id: nextId(),
-      type,
-      ts: Date.now(),
-      payload: payload === undefined ? {} : payload
-    };
+  /**
+   * frameId 是可选扩展字段：顶层（0）不写入信封，保持与旧版协议逐字节兼容；
+   * 只有子帧消息才带上，便于路由层按帧分发与聚合。
+   */
+  function withFrameId(envelope, frameId) {
+    if (Number.isInteger(frameId) && frameId > 0) envelope.frameId = frameId;
+    return envelope;
   }
 
-  function createSuccessResponse(id, data) {
-    return { v: PROTOCOL_VERSION, id, ok: true, data: data === undefined ? {} : data };
+  function createRequest(type, payload, frameId) {
+    return withFrameId(
+      {
+        v: PROTOCOL_VERSION,
+        id: nextId(),
+        type,
+        ts: Date.now(),
+        payload: payload === undefined ? {} : payload
+      },
+      frameId
+    );
   }
 
-  function createErrorResponse(id, code, message, retryable, detail) {
-    return {
-      v: PROTOCOL_VERSION,
-      id,
-      ok: false,
-      error: {
-        code,
-        message: message || ERROR_MESSAGES[code] || ERROR_MESSAGES.E_INTERNAL,
-        retryable: !!retryable,
-        detail: detail === undefined ? null : detail
-      }
-    };
+  function createSuccessResponse(id, data, frameId) {
+    return withFrameId(
+      { v: PROTOCOL_VERSION, id, ok: true, data: data === undefined ? {} : data },
+      frameId
+    );
+  }
+
+  function createErrorResponse(id, code, message, retryable, detail, frameId) {
+    return withFrameId(
+      {
+        v: PROTOCOL_VERSION,
+        id,
+        ok: false,
+        error: {
+          code,
+          message: message || CLT.formatErrorMessage(code),
+          retryable: !!retryable,
+          detail: detail === undefined ? null : detail
+        }
+      },
+      frameId
+    );
+  }
+
+  function frameOf(msg) {
+    return Number.isInteger(msg && msg.frameId) && msg.frameId >= 0 ? msg.frameId : 0;
   }
 
   /** 只做信封级校验；业务字段由各 handler 自行校验 */
@@ -77,6 +99,12 @@
     }
     if (Array.isArray(allowedTypes) && !allowedTypes.includes(msg.type)) {
       return { ok: false, code: ERROR_CODES.BAD_REQUEST, message: `未知的消息类型：${msg.type}` };
+    }
+    if (
+      msg.frameId !== undefined &&
+      !(Number.isInteger(msg.frameId) && msg.frameId >= 0)
+    ) {
+      return { ok: false, code: ERROR_CODES.BAD_REQUEST, message: 'frameId 不合法' };
     }
     if (byteLength(msg.payload) > LIMITS.MAX_PAYLOAD_BYTES) {
       return { ok: false, code: ERROR_CODES.BAD_REQUEST, message: '消息体超出大小限制' };
@@ -176,6 +204,7 @@
     isResponse,
     validateRequest,
     normalizeError,
+    frameOf,
     sendRequest
   });
 })();

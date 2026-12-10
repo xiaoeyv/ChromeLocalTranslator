@@ -17,7 +17,7 @@
     </header>
 
     <p class="lede">
-      本地优先的浏览器内置 AI 翻译。文本不会离开设备；首次使用某个语言对时，Chrome 需要联网下载语言模型。
+      调用 Chrome 内置 API 翻译。首次使用某个语言时，需要联网下载语言模型。
     </p>
 
     <section class="card">
@@ -45,10 +45,6 @@
 
     <section class="card">
       <h2>语言模型</h2>
-      <p class="note note-top">
-        模型由浏览器下载并保存在本机。<strong>下载必须由本页的点击触发</strong>（用户激活要求）；
-        下载完成后，网页内的划词翻译即可离线运行。
-      </p>
 
       <div class="model-row">
         <div class="model-info">
@@ -80,6 +76,17 @@
       </div>
       <p class="note" id="pair-note"></p>
 
+      <div class="batch-download" id="batch-download" hidden>
+        <hr class="divider" />
+        <h3>待下载的缺失模型</h3>
+        <ul class="batch-list" id="batch-list"></ul>
+        <button class="btn btn-primary" id="btn-batch-download" type="button">一键下载全部</button>
+        <div class="progress" id="batch-progress" hidden>
+          <div class="progress-bar" id="batch-progress-bar"></div>
+        </div>
+        <p class="note" id="batch-note"></p>
+      </div>
+
       <hr class="divider" />
 
       <div class="model-row">
@@ -89,7 +96,7 @@
         <button class="btn" id="btn-manage-languages" type="button">管理语言</button>
       </div>
       <p class="note" id="manage-note">
-        打开 Chrome 内置页面，查看、下载或清理浏览器管理的语言包。
+        查看、下载或清理语言包。
       </p>
     </section>
 
@@ -131,11 +138,22 @@
         <select id="target-lang"></select>
       </div>
 
+      <div class="field field-inline">
+        <div>
+          <label for="auto-prompt">页面不是目标语言时自动打开面板</label>
+          <p class="note" id="auto-prompt-note">
+            需要授权读取页面语言（只读取 &lt;html lang&gt; 与一小段正文样本，不离开本机，也不上传）。
+            未授权时该功能保持关闭，其他行为不变。
+          </p>
+        </div>
+        <input type="checkbox" id="auto-prompt" />
+      </div>
+
       <div class="field">
         <label for="default-mode">默认展示模式</label>
         <select id="default-mode">
-          <option value="bilingual">双语对照（保留原文 + 插入译文）</option>
           <option value="immersive">沉浸式（译文直接替换原文）</option>
+          <option value="bilingual">双语对照（保留原文 + 插入译文）</option>
         </select>
         <p class="note">
           整页翻译时阅读区的呈现方式。两种模式都能一键恢复原文；Popup 里可以针对当前页临时切换，不会改动这里的默认值。
@@ -149,6 +167,17 @@
         </div>
         <input type="checkbox" id="dynamic-content" />
       </div>
+
+      <div class="field field-inline">
+        <div>
+          <label for="translate-iframes">翻译 iframe 内部内容</label>
+          <p class="note">
+            默认关闭，只处理顶层页面。开启后会逐帧注入并翻译可访问的 iframe；跨域受限或沙箱帧自动跳过。
+            总预算按可达帧数等分，每个帧只读取自己的文档。
+          </p>
+        </div>
+        <input type="checkbox" id="translate-iframes" />
+      </div>
     </section>
 
     <section class="card">
@@ -156,7 +185,7 @@
       <div class="field field-inline">
         <div>
           <label for="debug">调试模式</label>
-          <p class="note">在界面中显示原始错误详情。日志只留在本地控制台，不做任何上传。</p>
+          <p class="note">在本地控制台显示原始错误详情。</p>
         </div>
         <input type="checkbox" id="debug" />
       </div>

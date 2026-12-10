@@ -95,8 +95,17 @@
     kn: /[\u0c80-\u0cff]/g
   };
 
-  /** 目标文字占比达到该比例即认为"这段已经是目标语言" */
-  const TARGET_SCRIPT_RATIO = 0.2;
+  /** 假名 / 谚文：用来把「汉字共享」的 zh 与 ja、以及韩文区分开 */
+  const KANA_RE = /[\u3040-\u30ff\u31f0-\u31ff]/;
+  const HANGUL_RE = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/;
+
+  /**
+   * 目标文字占比达到该比例即认为"这段已经是目标语言"
+   * 与 SCRIPT_MIN_RATIO 对齐：低于 40% 的混排不能再算"已经是目标语言"，
+   * 否则「中文夹大量英文」会被整段跳过。
+   */
+  const SCRIPT_MIN_RATIO = 0.4;
+  const TARGET_SCRIPT_RATIO = SCRIPT_MIN_RATIO;
 
   /**
    * 目标语言是否有可判定的文字（返回语言族，如 'zh' / 'ja'；拉丁语系返回 null）
@@ -116,6 +125,10 @@
    * 混合语言页面里那些「本来就是中文」的段落仍会进模型，被"再创作"一遍；
    * 用户把源语言写死成 en 时更明显。这里按文字占比逐段兜一层。
    *
+   * 注意：zh 与 ja 共用汉字，必须用假名做反向排除：
+   * - 目标 zh：出现假名/谚文 → 不是中文（日文段落不能被判成"已是中文"）；
+   * - 目标 ja：没有假名 → 不是日文（纯汉字不能当作"已是日文"）。
+   *
    * 局限：不区分简繁——目标 `zh` 时繁体段落也会被判定为"已是目标语言"。
    * 这是刻意的：宁可保留一段繁体，也不要让模型把中文重写一遍。
    */
@@ -128,6 +141,9 @@
     if (!pattern) return false;
 
     const value = typeof text === 'string' ? text : '';
+    if (family === 'zh' && (KANA_RE.test(value) || HANGUL_RE.test(value))) return false;
+    if (family === 'ja' && !KANA_RE.test(value)) return false;
+
     const compact = value.replace(/\s+/g, '');
     if (!compact) return false;
 
@@ -143,8 +159,6 @@
   /* ---------- 按文字种类判语言（检测置信度不足时的确定性兜底） ---------- */
 
   const HAN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
-  const KANA = /[\u3040-\u30ff\u31f0-\u31ff]/;
-  const HANGUL = /[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/;
 
   /**
    * 只在单一语言中使用的文字
@@ -162,8 +176,6 @@
     { pattern: /[\u0c80-\u0cff]/g, lang: 'kn' }
   ];
 
-  const SCRIPT_MIN_RATIO = 0.4;
-
   /**
    * 按文字种类推断语言（返回 API 标签，判不出时返回 null）
    *
@@ -177,8 +189,8 @@
     const value = typeof text === 'string' ? text : '';
     if (!value.trim()) return null;
 
-    if (KANA.test(value)) return 'ja';
-    if (HANGUL.test(value)) return 'ko';
+    if (KANA_RE.test(value)) return 'ja';
+    if (HANGUL_RE.test(value)) return 'ko';
 
     const visible = value.replace(/\s+/g, '');
     if (!visible) return null;

@@ -29,6 +29,20 @@
         })
       : null;
 
+  /**
+   * 推理调度器：优先级 + 令牌桶 + 同文去重。
+   * 没加载 scheduler（旧测试桩 / 极端裁剪）时退回原来的 SerialQueue。
+   */
+  const scheduler =
+    CLT.translateScheduler && CLT.translateScheduler.TranslateScheduler
+      ? new CLT.translateScheduler.TranslateScheduler({
+          name: 'translate',
+          concurrency: LIMITS.ENGINE_CONCURRENCY,
+          maxPending: LIMITS.QUEUE_MAX_PENDING,
+          defaultTimeoutMs: LIMITS.TRANSLATE_TIMEOUT_MS
+        })
+      : null;
+
   const counters = { created: 0, destroyed: 0 };
 
   function isSupported() {
@@ -143,6 +157,11 @@
   /**
    * 取得（或开始创建）某语言对的 Translator 实例。
    * 并发调用共享同一个 Promise，因此不会重复触发下载。
+   *
+   * 关键：这个 Promise 放在 pool 里跨请求共享，绝不能绑定单次划词的 signal。
+   * 否则「新请求取代旧请求 → abort 旧 signal」会连带取消共享的创建 Promise，
+   * 后一个请求复用它时就直接拿到 E_CANCELLED（浮层显示「操作已取消」）。
+   * 取消只作用于单次 translate 调用；创建的兜底是超时与 dispose()。
    */
   function ensureTranslator(pair, options) {
     const opts = options || {};
@@ -196,7 +215,12 @@
         }
       }
 
-      throw errs.toEngineError(err, 'prepare');
+      // 把语言对写进 NotAllowedError 的提示：用户要下载的是这一对模型
+      throw errs.toEngineError(
+        err,
+        'prepare',
+        `${lang.label(resolved.ui.source)} → ${lang.label(resolved.ui.target)}`
+      );
     });
 
     pool.set(resolved.key, {
@@ -292,9 +316,48 @@
   }
 
   /**
+   * 在用户手势回调里直接创建并缓存实例。
+   *
+   * 与 prepare() 的关键区别：不先 await availability()。
+   * Chrome 为防跨站指纹识别，会在网页 origin 上把「已下载的语言对」伪装成 downloadable，
+   * 并要求 transient user activation 才能 create()。任何前置 await 都可能耗尽这段激活，
+   * 所以这里同步进入 ensureTranslator()，让 create() 出现在点击回调的同一个任务里。
+   * 返回 Promise 供调用方等待结果，但创建动作本身不延迟。
+   */
+  function prime(pair, options) {
+    try {
+      assertUsable();
+      const resolved = resolvePair(pair);
+      if (resolved.apiSource === resolved.apiTarget) {
+        return Promise.resolve(
+          ok({ status: 'available', identity: true, key: resolved.key, pair: resolved.ui })
+        );
+      }
+      const entry = ensureTranslator(pair, {
+        onProgress: options && typeof options.onProgress === 'function' ? options.onProgress : undefined
+      });
+      return entry.promise.then(
+        () =>
+          ok({
+            status: 'available',
+            identity: false,
+            key: resolved.key,
+            pair: resolved.ui,
+            reused: entry.reused
+          }),
+        (err) => fail(err, 'prepare')
+      );
+    } catch (err) {
+      return Promise.resolve(fail(err, 'prepare'));
+    }
+  }
+
+  /**
    * @param {string} text
    * @param {{source:string,target:string}} pair
-   * @param {{signal?:AbortSignal, timeoutMs?:number}} [options]
+   * @param {{signal?:AbortSignal, timeoutMs?:number, priority?:number|string}} [options]
+   *   priority: 'user' | 'visible' | 'background'（或 0/1/2）。整页翻译按"首屏/后台"分级，
+   *   划词与用户主动操作走 user，永远排在后台增量前面。
    */
   async function translate(text, pair, options) {
     const opts = options || {};
@@ -317,22 +380,34 @@
         return ok({ text: value, identity: true, key: resolved.key, pair: resolved.ui });
       }
 
-      // 页面内 create 应该很快（模型已下载），卡住就按超时处理，避免浮层永远转圈
+      // 页面内 create 应该很快（模型已下载），卡住就按超时处理，避免浮层永远转圈。
+      // signal 只传给本次翻译；实例创建是共享的，不能绑定单次请求。
       const entry = ensureTranslator(pair, {
-        signal: opts.signal,
         timeoutMs: Number.isInteger(opts.createTimeoutMs) ? opts.createTimeoutMs : LIMITS.CREATE_TIMEOUT_MS
       });
       const instance = await entry.promise;
 
-      const output = await queue.run(
-        () =>
-          CLT.aiApi.translate(
-            instance,
-            value,
-            opts.signal ? { signal: opts.signal } : undefined
-          ),
-        { signal: opts.signal, timeoutMs: opts.timeoutMs }
-      );
+      // 底层任务只接收调度器自己的 signal：调用方取消时由 waiter 层处理，
+      // 多个调用方共享同一段原文时不会因为其中一个取消就打断其他人。
+      const runner = (signal) =>
+        CLT.aiApi.translate(instance, value, signal ? { signal } : undefined);
+
+      let output;
+      if (scheduler) {
+        output = await scheduler.schedule(runner, {
+          // 同文去重键：语言对 + 原文。整页里重复出现的短句只推理一次
+          key: `${resolved.key}|${value}`,
+          text: value,
+          priority: opts.priority,
+          signal: opts.signal,
+          timeoutMs: opts.timeoutMs
+        });
+      } else {
+        output = await queue.run(
+          () => CLT.aiApi.translate(instance, value, opts.signal ? { signal: opts.signal } : undefined),
+          { signal: opts.signal, timeoutMs: opts.timeoutMs }
+        );
+      }
 
       if (typeof output !== 'string' || !output.trim()) {
         throw errs.create(ERROR_CODES.TRANSLATE_FAILED, null, '模型返回了空结果');
@@ -385,7 +460,7 @@
       poolSize: pool.size,
       created: counters.created,
       destroyed: counters.destroyed,
-      queue: queue ? queue.stats() : null
+      queue: scheduler ? scheduler.stats() : queue ? queue.stats() : null
     };
   }
 
@@ -395,6 +470,7 @@
     availability,
     ensureTranslator,
     prepare,
+    prime,
     translate,
     dispose,
     stats

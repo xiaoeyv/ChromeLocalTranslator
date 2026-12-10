@@ -343,6 +343,31 @@ input[type="checkbox"]:focus-visible {
   font-size: 12px;
 }
 
+.batch-download h3 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.batch-list {
+  margin: 0 0 12px;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.batch-list li[data-tone="ok"] {
+  color: var(--ok);
+}
+
+.batch-list li[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.batch-list li[data-tone="danger"] {
+  color: var(--danger);
+}
+
 .progress {
   height: 6px;
   margin-top: 12px;

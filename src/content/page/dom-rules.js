@@ -16,6 +16,11 @@
     'SVG', 'MATH', 'CANVAS', 'IFRAME', 'OBJECT', 'EMBED', 'VIDEO', 'AUDIO', 'TRACK',
     'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'OPTGROUP', 'DATALIST',
     'PRE', 'CODE', 'KBD', 'SAMP', 'VAR',
+    // Google 的整页翻译同样把这些当边界：WBR 无文本；MAP/PARAM 是嵌入内容；
+    // RUBY/RT/RP 是注音，翻译会破坏读音与排版
+    'WBR', 'MAP', 'PARAM', 'RUBY', 'RT', 'RP',
+    // MathJax v3 的输出根节点：内部结构里的 mrow/mi/mo 文本不是自然语言
+    'MJX-CONTAINER',
     // 相对时间（GitHub 等站点用自定义元素）：翻出来既生硬又和双语对照搅在一起
     'RELATIVE-TIME'
   ]);
@@ -30,7 +35,10 @@
     '[contenteditable="plaintext-only"]',
     '[data-clt]',
     '[popover]',
-    '[role="tooltip"]'
+    '[role="tooltip"]',
+    // 公式容器：i 标志同时覆盖 .math / .MathJax / .katex 及其变体
+    '[class*="math" i]',
+    '.katex'
   ].join(',');
 
   const URL_LIKE = /^(https?:\/\/|ftp:\/\/|www\.)\S+$/i;
@@ -41,6 +49,18 @@
   const HASH_LIKE = /^[0-9a-f]{7,64}$/i;
   const PATH_LIKE = /^(\/|\.\/|\.\.\/|~\/|[A-Za-z]:\\)[\w\-./\\]*$/;
   const HAS_LETTER = /\p{L}/u;
+
+  /**
+   * 纯分隔符 / 装饰符号（对齐 Google 的 Rv 正则）
+   *
+   * 面包屑的 "/"、表格的 "|"、引用块的 "« »"、项目符号 "·" 都经常被拆成独立文本节点。
+   * 它们没有任何语义，送进本地模型只会白烧一次推理，还会污染译文顺序。
+   */
+  const SEPARATOR_ONLY = /^[|\uff5c\/\uff0f\u00b7\u30fb\u2022>\uff1e\u00ab\u00bb\u2039\u203a\s]+$/;
+
+  function isSeparatorOnly(text) {
+    return typeof text === 'string' && SEPARATOR_ONLY.test(text);
+  }
 
   /**
    * 文件名（带已知扩展名）：翻译它只会得到"隐私.md"这种不自然的结果
@@ -57,9 +77,135 @@
 
   /**
    * 短标识（zh-Hans、data-component、relative-time、UTF-8…）
-   * 单个 token、含分隔符且无空格：这类是标识符而不是自然语言，翻译只会更糟
+   *
+   * 注意：连字符自然语言词组（state-of-the-art / up-to-date）不能在这里被误伤。
+   * 识别办法：所有分段都在常见英文词表里，才当作自然语言放行；
+   * 只要有一段是技术写法（zh、Hans、UTF、8、data-component 的 component），仍是标识符。
    */
   const IDENTIFIER_LIKE = /^[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)+$/;
+  const HYPHEN_NATURAL_WORDS = new Set([
+    'a', 'an', 'the', 'of', 'to', 'in', 'on', 'for', 'and', 'or', 'state', 'art', 'up', 'date',
+    'well', 'known', 'real', 'time', 'full', 'stack', 'open', 'source', 'long', 'term',
+    'high', 'low', 'performance', 'non', 'standard', 'user', 'friendly', 'based', 'first',
+    'last', 'one', 'two', 'three', 'self', 'driven', 'depth', 'cross', 'platform', 'multi',
+    'level', 'part', 'energy', 'star', 'ray', 'mail', 'world', 'class', 'life', 'size', 'data',
+    // 常见正文复合词：allowlist 只覆盖自然语言，技术写法（zh-Hans/data-component）仍被保护
+    'language', 'powered', 'ai', 'end', 'hosted', 'native', 'cloud', 'centric', 'aware',
+    'ready', 'grade', 'scale', 'oriented', 'side', 'step', 'stage', 'all', 'out', 'off',
+    'by', 'read', 'write', 'running', 'built', 'made', 'free', 'co', 'op'
+  ]);
+
+  function isHyphenNaturalPhrase(token) {
+    const parts = String(token).split('-');
+    if (parts.length < 2) return false;
+    return parts.every((part) => part && HYPHEN_NATURAL_WORDS.has(part.toLowerCase()));
+  }
+
+  /** 连续大写缩写（API / GPU / OK / AI），2~6 个字母 */
+  const ABBREV_LIKE = /^[A-Z]{2,6}$/;
+  /** 驼峰 / 混合大小写标识符：aB（getUserName、iOS）或 XMLH（XMLHttpRequest） */
+  const CAMEL_LIKE = /^[A-Za-z0-9]*(?:[a-z][A-Z]|[A-Z]{2,}[a-z])[A-Za-z0-9]*$/;
+  /** 数字 + 常见单位；10ms、50MB、120px、3.14、100%、5s */
+  const NUMBER_UNIT_LIKE = /^\d+(?:[.,]\d+)*(?:\s?)(?:%|ms|s|sec|px|em|rem|vh|vw|pt|kb|mb|gb|tb|hz|khz|k|m|g|kg|km|cm|mm|°c|°f)$/i;
+  /**
+   * 双点路径 / 相对路径符号串：foo..bar、src/../config.json
+   *
+   * 注意 `\.\.` 必须跟着词字符：否则 "I tried again.. still" 这类正文会被当成路径。
+   * 这条正则还会被 classifyText 用在整段文本上（只有不含空白时才生效，见下），
+   * 所以必须只匹配真正的路径形态，不能匹配自然语言里的省略号。
+   */
+  const DOT_PATH_LIKE = /\.\.[\w.-]|\/[\w.-]*\.\.|(?:^|\s)[\w.-]+\/[\w.-]+$/;
+
+  /**
+   * token 级“保持原样”判定。返回原因表示应保护，null 表示可正常翻译。
+   * 只用于**独立 token**：整句英文不会被它整段跳过，句内 token 走占位保护。
+   */
+  function protectedTokenReason(raw) {
+    if (typeof raw !== 'string') return null;
+    const token = raw.trim().replace(/[.,;:!?)\]}]+$/u, '');
+    if (!token) return null;
+    // 句内 URL / 邮箱：翻译它们只会把地址改坏，必须原样保留
+    if (URL_LIKE.test(token)) return 'url';
+    if (EMAIL_LIKE.test(token)) return 'email';
+    if (DOT_PATH_LIKE.test(token)) return 'path';
+    if (ABBREV_LIKE.test(token)) return 'abbrev';
+    if (CAMEL_LIKE.test(token)) return 'camel';
+    if (NUMBER_UNIT_LIKE.test(token)) return 'unit';
+    if (IDENTIFIER_LIKE.test(token) && !isHyphenNaturalPhrase(token)) return 'identifier';
+    return null;
+  }
+
+  /** 把文本里的受保护 token 换成占位符；返回替换后的文本与占位映射 */
+  function protectTextTokens(text, makePlaceholder) {
+    const source = typeof text === 'string' ? text : '';
+    const entries = [];
+    // 整段没有小写字母时（SIGN IN / NEW ARRIVALS / GET STARTED），全大写词是正文，
+    // 不是缩写。继续按 abbrev 保护会把整句冻成占位符，译文原样返回（等于没翻）。
+    const hasLowercase = /[a-z]/.test(source);
+    const replaced = source.replace(/[A-Za-z0-9_][A-Za-z0-9_./\\:@%+=?&#~-]*/gu, (token) => {
+      const reason = protectedTokenReason(token);
+      if (!reason) return token;
+      if (reason === 'abbrev' && !hasLowercase) return token;
+      const id = entries.length + 1;
+      const placeholder = makePlaceholder(id);
+      entries.push({ id, placeholder, original: token, reason });
+      return placeholder;
+    });
+    return { text: replaced, entries };
+  }
+
+  /**
+   * 内联元素占位符（整句组专用）。用私有区字符，且编号段与 protectTextTokens
+   * 的 \uE000…\uE001 分开，避免两套占位互相替换。
+   */
+  function makeInlinePlaceholder(id) {
+    return `\uE100${id}\uE101`;
+  }
+
+  /**
+   * 文本节点之间的分隔占位符（整句连译专用）。
+   *
+   * Google 桌面翻译把同一块里的文本节点包成 <a data-i=N> 再整段送翻，
+   * 译文回来时按 data-i 写回原节点；本地 Translate API 只吃纯文本，
+   * 因此用一段独立的私有区标记承担同样的职责：模型看得到完整句子与词序，
+   * 我们按标记把译文片段贴回对应文本节点，链接/强调标签原位不动。
+   *
+   * 编号段 \uE200…\uE201 与 token 保护、跳过元素占位符都错开。
+   */
+  function makeRunSeparator(id) {
+    return `\uE200${id}\uE201`;
+  }
+
+  /**
+   * 按占位符把译文切成片段。占位符缺失或重复都视为模型改坏了结构，返回 null。
+   * 片段数恒为 placeholders.length + 1。
+   */
+  function splitByPlaceholders(text, placeholders) {
+    if (typeof text !== 'string' || !Array.isArray(placeholders)) return null;
+    const parts = [];
+    let rest = text;
+    for (const placeholder of placeholders) {
+      const at = rest.indexOf(placeholder);
+      if (at < 0 || rest.indexOf(placeholder, at + placeholder.length) >= 0) return null;
+      parts.push(rest.slice(0, at));
+      rest = rest.slice(at + placeholder.length);
+    }
+    parts.push(rest);
+    return parts;
+  }
+
+  /** 回填占位符；任何占位缺失/重复都返回 null，由调用方安全降级（不应用译文） */
+  function restoreTextTokens(text, entries) {
+    if (!Array.isArray(entries) || !entries.length) return text;
+    if (typeof text !== 'string') return null;
+    let output = text;
+    for (const entry of entries) {
+      const parts = output.split(entry.placeholder);
+      if (parts.length !== 2) return null; // 缺失或被拆开/重复
+      output = parts[0] + entry.original + parts[1];
+    }
+    return output;
+  }
 
   /**
    * 日期格式模板：DD/MM/YYYY、yyyy-mm-dd、jj/mm/aaaa 等。
@@ -72,6 +218,85 @@
     return typeof raw === 'string' && DATE_TEMPLATE_LIKE.test(raw.trim());
   }
 
+  /**
+   * NodeList / HTMLCollection → 真数组
+   *
+   * 真实 DOM 的 childNodes / children 没有 filter / some / map，
+   * 只有索引和 length；测试桩用的是真数组，必须统一转成数组才能两端一致。
+   */
+  function toArray(value) {
+    if (!value) return [];
+    if (Array.isArray(value)) return value;
+    return Array.prototype.slice.call(value);
+  }
+
+  /**
+   * 数学表达式判定
+   *
+   * 背景：放开行内 <span> 收集后，公式被 <var> 切成 "poly(" / ") log(" / "O(" 这类碎片，
+   * 它们含字母、长度够 2，旧规则会当普通句子送翻 —— 于是 poly→聚、log→日志。
+   * 这里用「标记必须全是数学记号」来识别：函数名 / 短变量 / 数字 / 运算符，
+   * 只要出现一个普通英文单词（running、time…）就放弃，绝不误杀整句自然语言。
+   */
+  const MATH_FUNC_RE = /^(?:poly|polylog|log|ln|lg|exp|sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|max|min|argmax|argmin|sup|inf|lim|Pr|E|Var|det|tr|rank|deg|dim|gcd|mod|sgn|sqrt|O|o|Θ|Ω|θ|ω|Γ|Δ|Σ|Π)$/i;
+  /** 单字母变量（含希腊字母）可带一个下标/上标/数字：n、k、x₁、α² */
+  const SHORT_VAR_RE = /^[A-Za-z\u0370-\u03FF][\u2080-\u209F\u2070-\u207F\d]?$/u;
+  /** 连续希腊变量：αβγ、λμν —— 排除常见希腊语虚词，避免误杀希腊语正文 */
+  const GREEK_VAR_CLUSTER_RE = /^[αβγδθλμπρστφχψω]{2,5}$/u;
+  const GREEK_WORD_STOP = new Set(['και', 'για', 'ναι', 'οχι', 'τοτε', 'εδω', 'επι', 'απο', 'προς']);
+  /** 出现在公式语境里的常见虚词，不能当变量放行 */
+  const MATH_STOPWORDS = new Set(['is', 'of', 'to', 'in', 'as', 'at', 'by', 'or', 'and', 'an', 'so', 'no', 'be', 'do', 'on', 'up', 'it', 'we', 'not', 'if', 'iff']);
+  /**
+   * 结构符：有它才可能是公式，避免把 "is (n)" 这类短句误判成表达式。
+   * 包含 U+2212 减号、Unicode 上下标、组合音标（x̄），以及逻辑/集合/微积分算子。
+   */
+  const MATH_STRUCT_RE = /[()\[\]{}<>=+*/^|~−\-_≠≤≥≈≡∼∝⊕⊗⊙×÷·∙±∓∑∏∫∂∇∞∈∉⊂⊃⊆⊇∪∩∅∧∨¬∀∃→⇒⇔⟨⟩‖√∜∛\u2080-\u209F\u2070-\u207F\u00B2\u00B3\u00B9\u0300-\u036F]/u;
+  /** 归一化时要抹掉的标记：它们只提供"这是公式"的信号，不构成 token */
+  const MATH_MARK_RE = /[\u2080-\u209F\u2070-\u207F\u00B2\u00B3\u00B9\u0300-\u036F_]/gu;
+
+  function isMathToken(token) {
+    if (/^\d+$/u.test(token)) return true;
+    if (MATH_FUNC_RE.test(token)) return true;
+    const lower = token.toLowerCase();
+    if (MATH_STOPWORDS.has(lower)) return false;
+    if (SHORT_VAR_RE.test(token)) return true;
+    if (/^[a-z]{2}$/u.test(token)) return true; // dx、dy、ab 这类微分/乘积变量
+    if (GREEK_VAR_CLUSTER_RE.test(token) && !GREEK_WORD_STOP.has(lower)) return true;
+    // iπ、δx 这类拉丁+希腊混合的短变量簇（必须含希腊字母，避免把 "The" 当变量）
+    if (/^[A-Za-z\u0370-\u03FF]{2,3}$/u.test(token) && /[\u0370-\u03FF]/u.test(token) && !GREEK_WORD_STOP.has(lower)) {
+      return true;
+    }
+    // 2k、3n 这类系数+变量
+    const coeff = /^(\d{1,3})([A-Za-z\u0370-\u03FF])$/u.exec(token);
+    if (coeff) return isMathToken(coeff[2]);
+    return false;
+  }
+
+  function isMathExpression(raw) {
+    if (typeof raw !== 'string') return false;
+    const text = raw.trim();
+    if (!text || text.length > 200) return false;
+    // 纯字母连字符词组是自然语言（co-op / multi-language），不是变量差
+    if (/^[A-Za-z]{2,}(?:-[A-Za-z]{2,})+$/u.test(text)) return false;
+    const hasStruct = MATH_STRUCT_RE.test(text);
+
+    // 下标/上标/组合符抹成空格：x₁₂→x、log_2→log 2、f⁻¹→f
+    const tokens = text.replace(MATH_MARK_RE, ' ').match(/[\p{L}\p{N}_]+/gu) || [];
+    if (!tokens.length) return hasStruct; // 纯符号串（∑≤∞ 之类）
+    // 没有结构符时只放行「变量簇」：αβγ、λμ、iπ 这类连写变量；
+    // 纯英文词（The / Privacy / Use）绝不在这里放行。
+    if (!hasStruct) {
+      return tokens.every((token) => {
+        const lower = token.toLowerCase();
+        if (MATH_STOPWORDS.has(lower) || GREEK_WORD_STOP.has(lower)) return false;
+        if (GREEK_VAR_CLUSTER_RE.test(token)) return true;
+        if (/^[A-Za-z\u0370-\u03FF]{2,3}$/u.test(token) && /[\u0370-\u03FF]/u.test(token)) return true;
+        return false;
+      });
+    }
+    return tokens.every(isMathToken);
+  }
+
   /** @returns {string|null} 命中的跳过原因，null 表示可翻译 */
   function getSkipReason(element) {
     if (!element || typeof element.closest !== 'function') return 'no-element';
@@ -82,6 +307,8 @@
       return 'selector-error';
     }
     if (!hit) return null;
+    // translate="yes"/.translate 可以重新开启被 translate="no" 关掉的子树
+    if (!hasBlockedAncestor(element)) return null;
     const tag = hit.tagName ? hit.tagName.toLowerCase() : 'node';
     return `blocked:<${tag}>`;
   }
@@ -97,8 +324,14 @@
 
     const text = raw.trim();
     if (!text) return 'empty';
+    // 纯分隔符（"/" "|" "·" "« »"…）：没有语义，别白送一次模型推理
+    if (SEPARATOR_ONLY.test(text)) return 'separator';
     if (text.length < minChars) return 'too-short';
+    // 100% 这类无字母单位组合要在 no-letter 之前归到 unit
+    const earlyTokenReason = protectedTokenReason(text);
+    if (earlyTokenReason === 'unit') return earlyTokenReason;
     if (!HAS_LETTER.test(text)) return 'no-letter';
+    if (isMathExpression(text)) return 'math';
     if (URL_LIKE.test(text)) return 'url';
     if (EMAIL_LIKE.test(text)) return 'email';
     if (VERSION_LIKE.test(text)) return 'version';
@@ -106,7 +339,15 @@
     if (HASH_LIKE.test(text)) return 'hash';
     if (PATH_LIKE.test(text)) return 'path';
     if (FILE_LIKE.test(text)) return 'filename';
-    if (IDENTIFIER_LIKE.test(text)) return 'identifier';
+    /**
+     * token 级规则只适用于"整段就是一个 token"。
+     *
+     * 含空白时绝不能套用：`\.\.`、结尾 `word/word` 这类判断是为单个标识符写的，
+     * 用在整句上会把 "Please read policies.google.com/terms"、
+     * "I tried again.. still the same error" 判成路径而整段不翻。
+     */
+    const tokenReason = /\s/.test(text) ? null : protectedTokenReason(text);
+    if (tokenReason) return tokenReason;
     if (isDateFormatTemplate(text)) return 'date-template';
     return null;
   }
@@ -186,38 +427,157 @@
     if (!element) return '';
 
     let out = '';
-    const walk = (node) => {
+    const walk = (node, enabled) => {
       if (!node) return;
 
       if (node.nodeType === 3) {
-        out += node.nodeValue || '';
+        if (enabled) out += node.nodeValue || '';
         return;
       }
       // ShadowRoot / DocumentFragment：自身没有标签，但子文本属于这个块
       if (node.nodeType === 11) {
         const shadowChildren = node.childNodes || [];
-        for (let i = 0; i < shadowChildren.length; i += 1) walk(shadowChildren[i]);
+        for (let i = 0; i < shadowChildren.length; i += 1) walk(shadowChildren[i], enabled);
         return;
       }
       // 与 harvester 保持一致：open shadow root 内的正文也算这个块的文本
-      if (node.shadowRoot) walk(node.shadowRoot);
+      if (node.shadowRoot) walk(node.shadowRoot, enabled);
       if (node.nodeType !== 1) return;
       if (node.tagName === 'BR') {
-        out += '\n';
+        if (enabled) out += '\n';
         return;
       }
 
       // 非渲染正文（style/script/svg/pre/code…）与控件标签：整棵不参与取文本
       if (TEXT_SKIP_TAGS.has(node.tagName)) return;
       // 其余硬跳过规则（translate=no / hidden / aria-hidden / popover / tooltip 类名 / 自身节点）
-      if (shouldSkipElement(node)) return;
+      const skip = shouldSkipElement(node);
+      if (skip) {
+        // translate="no" 容器里显式标了 translate="yes" 的子树仍算正文；
+        // 容器自身的文本（以及未声明的后继文本）保持原文
+        if (isTranslateOptOutSkip(skip) && hasTranslateOverride(node)) {
+          const overridden = node.childNodes || [];
+          for (let i = 0; i < overridden.length; i += 1) walk(overridden[i], false);
+        }
+        return;
+      }
 
+      const intent = translateIntentOf(node);
+      const nextEnabled = intent === 'yes' ? true : intent === 'no' ? false : enabled;
       const children = node.childNodes || [];
-      for (let i = 0; i < children.length; i += 1) walk(children[i]);
+      for (let i = 0; i < children.length; i += 1) walk(children[i], nextEnabled);
     };
 
-    walk(element);
+    walk(element, true);
     return out;
+  }
+
+  /**
+   * 元素自身的直接文本（只取直接子文本节点，不递归子元素）
+   *
+   * 语言判定专用：Reddit 这类混排段落会把大段英文放在 <a> 里，
+   * 整段文本的汉字占比会被链接标签稀释（真实样本：整段 0.25、去掉链接后 0.95），
+   * 使同一组同级 <p> 被判成不同语言。这里先取作者自己写的那部分文本。
+   */
+  function ownTextOf(element) {
+    if (!element || !element.childNodes) return '';
+    let out = '';
+    const children = element.childNodes;
+    for (let i = 0; i < children.length; i += 1) {
+      const node = children[i];
+      if (node && node.nodeType === 3) out += node.nodeValue || '';
+    }
+    return normalizeText(out);
+  }
+
+  /* ---------- translate="yes" / .translate 局部覆写 ---------- */
+
+  /** 元素自身的显式声明：'yes' / 'no' / null（未声明，继续看祖先） */
+  function translateIntentOf(element) {
+    if (!element || element.nodeType !== 1) return null;
+    const attr = typeof element.getAttribute === 'function' ? element.getAttribute('translate') : null;
+    const classList = element.classList;
+    const hasClass = (name) =>
+      !!classList && typeof classList.contains === 'function' && classList.contains(name);
+    if (hasClass('notranslate') || attr === 'no') return 'no';
+    if (hasClass('translate') || attr === 'yes') return 'yes';
+    return null;
+  }
+
+  /**
+   * 最近一次显式声明（对齐 Google 的 cx/Uo：由内向外找第一个非空声明）。
+   * 返回 'yes' / 'no' / null。
+   */
+  function resolveTranslateIntent(element) {
+    let node = element;
+    let guard = 0;
+    while (node && node.nodeType === 1 && guard < 512) {
+      const intent = translateIntentOf(node);
+      if (intent) return intent;
+      node = node.parentElement || (node.parentNode && node.parentNode.host) || null;
+      guard += 1;
+    }
+    return null;
+  }
+
+  /**
+   * 子树里是否有显式 translate="yes" / .translate。
+   *
+   * 只用于决定"要不要继续下钻 translate=no 容器"——没有这个标记就没必要进去，
+   * 避免为每个 notranslate 容器做整棵遍历。
+   */
+  function hasTranslateOverride(element) {
+    if (!element || typeof element.querySelector !== 'function') return false;
+    try {
+      return !!element.querySelector('[translate="yes"], .translate');
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /** skipReason 是否只是 translate 关闭（这种可以被更近的 translate="yes" 覆写） */
+  function isTranslateOptOutSkip(reason) {
+    return reason === 'translate=no' || reason === 'notranslate';
+  }
+
+  /**
+   * 命中点是否"仅仅"是 translate=no / .notranslate。
+   * 同时命中其他硬规则（script/pre/code/隐藏/我们自己的节点）时不允许被覆写。
+   */
+  function isTranslateOptOutNode(element) {
+    if (!element || element.nodeType !== 1) return false;
+    const attr = typeof element.getAttribute === 'function' ? element.getAttribute('translate') : null;
+    const className = typeof element.className === 'string' ? element.className : '';
+    const hasOffClass = element.classList && typeof element.classList.contains === 'function'
+      ? element.classList.contains('notranslate')
+      : /\bnotranslate\b/.test(className);
+    if (attr !== 'no' && !hasOffClass) return false;
+
+    if (SKIP_TAGS.has(element.tagName)) return false;
+    if (element.hasAttribute && (element.hasAttribute('data-clt') || element.hasAttribute('data-clt-state'))) {
+      return false;
+    }
+    if (element.isContentEditable) return false;
+    if (element.hidden) return false;
+    if (element.hasAttribute && element.hasAttribute('popover')) return false;
+    if (element.getAttribute && element.getAttribute('aria-hidden') === 'true') return false;
+    if (className && SKIP_CLASS_RE.test(className)) return false;
+    if (className && /math|katex/i.test(className)) return false;
+    return true;
+  }
+
+  /** 元素到命中点（不含）之间是否有显式 translate="yes"；更近的 no 会先截断 */
+  function hasTranslateYesBetween(element, hit) {
+    let node = element;
+    let guard = 0;
+    while (node && node !== hit && guard < 512) {
+      const intent = translateIntentOf(node);
+      if (intent === 'yes') return true;
+      if (intent === 'no') return false;
+      node = node.parentElement || (node.parentNode && node.parentNode.host) || null;
+      guard += 1;
+    }
+    return false;
   }
 
   /**
@@ -226,14 +586,65 @@
    * 收集是从 body 自顶向下剪枝的，正常情况下祖先链已经干净；
    * 这层兜底是为了任何"从子树开始收集"的入口（动态内容、按节点补翻）
    * 都不会把 <style>/<code>/<template> 里的文本当正文。
+   *
+   * translate="no" / .notranslate 是**可覆写**的：更近的 translate="yes" / .translate
+   * 重新开启翻译（Google 的 Uo/cx 同款语义）。但覆写不能突破硬跳过——
+   * script/pre/code、隐藏节点、我们自己的译文节点永远不参与翻译。
    */
   function hasBlockedAncestor(element) {
     if (!element || typeof element.closest !== 'function') return false;
+    let hit = null;
     try {
-      return !!element.closest(SKIP_SELECTOR);
+      hit = element.closest(SKIP_SELECTOR);
     } catch (err) {
       return false;
     }
+    if (!hit) return false;
+    if (!isTranslateOptOutNode(hit)) return true;
+    if (!hasTranslateYesBetween(element, hit)) return true;
+
+    // 覆写点之上仍可能有硬跳过标签（<pre translate="no"><span class="translate">）
+    let node = hit;
+    let guard = 0;
+    while (node && guard < 512) {
+      if (node.nodeType === 1) {
+        if (SKIP_TAGS.has(node.tagName)) return true;
+        if (node.hasAttribute && (node.hasAttribute('data-clt') || node.hasAttribute('data-clt-state'))) return true;
+        if (node.hidden) return true;
+        if (node.getAttribute && node.getAttribute('aria-hidden') === 'true') return true;
+        if (node.hasAttribute && node.hasAttribute('popover')) return true;
+        const ns = node.namespaceURI;
+        if (ns && ns !== 'http://www.w3.org/1999/xhtml') return true;
+      }
+      node = node.parentElement || (node.parentNode && node.parentNode.host) || null;
+      guard += 1;
+    }
+    return false;
+  }
+
+  /**
+   * 页眉 / 导航区域（Google 的预热范围）
+   *
+   * 这些位置的译文与首屏同样重要：用户往下滚时顶栏仍固定在视口里。
+   * 但 article/main/dialog 内部的 header 是正文标题栏，不当导航处理。
+   */
+  function isPrewarmRegion(element) {
+    let node = element;
+    let guard = 0;
+    let sawHeader = false;
+    while (node && node.nodeType === 1 && guard < 512) {
+      const tag = String(node.tagName || '').toUpperCase();
+      const role =
+        typeof node.getAttribute === 'function'
+          ? String(node.getAttribute('role') || '').toLowerCase()
+          : '';
+      if (tag === 'NAV' || role === 'navigation') return true;
+      if (tag === 'HEADER' || role === 'banner') sawHeader = true;
+      if (tag === 'ARTICLE' || tag === 'MAIN' || tag === 'DIALOG') return false;
+      node = node.parentElement || (node.parentNode && node.parentNode.host) || null;
+      guard += 1;
+    }
+    return sawHeader;
   }
 
   /**
@@ -327,13 +738,105 @@
     }
   }
 
-  function getStyleOf(element) {
+  /* ---------- 计算样式：单次遍历缓存 ---------- */
+
+  /**
+   * 一次 collect / 一次动态补翻内复用同一份计算样式。
+   *
+   * getComputedStyle 会强制样式解析与布局收敛，逐节点反复调用是大页面收集阶段最大的
+   * 隐性开销之一。WeakMap 只在本次遍历存活，节点被框架回收时自动释放，不会泄漏。
+   */
+  function createStyleCache() {
+    return typeof WeakMap === 'function' ? new WeakMap() : null;
+  }
+
+  function getStyleOf(element, cache) {
     if (!element || typeof globalThis.getComputedStyle !== 'function') return null;
-    try {
-      return globalThis.getComputedStyle(element);
-    } catch (err) {
-      return null;
+    if (cache && typeof cache.get === 'function') {
+      const cached = cache.get(element);
+      if (cached) return cached;
     }
+    let style = null;
+    try {
+      style = globalThis.getComputedStyle(element);
+    } catch (err) {
+      style = null;
+    }
+    if (style && cache && typeof cache.set === 'function') cache.set(element, style);
+    return style;
+  }
+
+  /**
+   * 展示类型：'inline' / 'block' / 'none'；取不到样式返回 null。
+   *
+   * 与 Google 的 Zv() 对齐：只有 display:inline / contents 当作行内级；
+   * inline-block / inline-flex 仍是"行内级盒子"——插兄弟节点不会多占一行，
+   * 也不该作为整段翻译单元，因此一并归到 inline。
+   */
+  function displayKind(element, cache) {
+    const style = getStyleOf(element, cache);
+    if (!style) return null;
+    const display = String(style.display || '').trim().toLowerCase();
+    if (!display) return null;
+    if (display === 'none') return 'none';
+    if (display === 'inline' || display === 'contents') return 'inline';
+    if (display.indexOf('inline-') === 0) return 'inline';
+    return 'block';
+  }
+
+  /**
+   * 动态块级判定：优先用计算样式，取不到时回退静态标签表。
+   *
+   * 修复的真实误判：
+   * - <div style="display:inline"> 被当成块级 → 硬塞一条块级译文，撑乱行内排版；
+   * - <span style="display:block"> 被当成行内 → 段落被整段合译，块内结构丢失。
+   */
+  function isBlockLike(element, cache) {
+    if (!element) return false;
+    const tag = String(element.tagName || '').toUpperCase();
+    // body/html 永远是遍历根，不能当成翻译单元：否则整页只有一个单元，
+    // 译文会被插到 <html> 里成为 body 的兄弟节点（结构非法）。
+    if (tag === 'BODY' || tag === 'HTML') return false;
+    const kind = displayKind(element, cache);
+    if (kind === 'none' || kind === 'inline') return false;
+    if (kind === 'block') return true;
+    return isBlockLevel(element.tagName);
+  }
+
+  /**
+   * 预格式化容器（white-space: pre / pre-wrap / pre-line，或 <pre>）
+   *
+   * 这类块里的换行与空格本身是内容（代码、ASCII 图、歌词），必须整体当一个单元，
+   * 不能按内联文本节点切碎，也不能因为内部有块级子元素就继续下钻。
+   */
+  function isPreformatted(element, cache) {
+    if (!element) return false;
+    if (String(element.tagName || '').toUpperCase() === 'PRE') return true;
+    const style = getStyleOf(element, cache);
+    if (!style) return false;
+    const whiteSpace = String(style.whiteSpace || '').trim().toLowerCase();
+    return whiteSpace.indexOf('pre') === 0;
+  }
+
+  /**
+   * 子树里是否有"被 CSS 改成块级"的元素（<span style="display:block"> 之类）
+   *
+   * 只用 [style*="display"] 这一个选择器探测：静态标签表查不到这类改写，
+   * 但逐个 querySelectorAll('*') 在大页面上又太贵。真实站点里 display 改写
+   * 绝大多数都写在行内 style 上，这个折中覆盖面足够且几乎零成本。
+   */
+  function hasBlockLikeDescendant(element, cache) {
+    if (!element || typeof element.querySelectorAll !== 'function') return false;
+    let styled = [];
+    try {
+      styled = element.querySelectorAll('[style*="display"]');
+    } catch (err) {
+      return false;
+    }
+    for (let i = 0; i < styled.length; i += 1) {
+      if (isBlockLike(styled[i], cache)) return true;
+    }
+    return false;
   }
 
   /**
@@ -343,8 +846,8 @@
    * ——顶栏、按钮组、指标卡这类布局会被直接撑开/换行。
    * 取不到样式（无 getComputedStyle 的环境）时返回 false，走保守的默认行为。
    */
-  function isHorizontalContainer(element) {
-    const style = getStyleOf(element);
+  function isHorizontalContainer(element, cache) {
+    const style = getStyleOf(element, cache);
     if (!style) return false;
 
     const display = String(style.display || '');
@@ -365,14 +868,30 @@
    * 标签决定基础模式；若父容器是横向 flex/grid，则强制改成"插到元素内部"——
    * 这样译文成为该 flex item 的块级子节点，整行结构不变，只是该格变高。
    */
-  function insertModeFor(element) {
+  function insertModeFor(element, cache) {
     const base = insertMode(element.tagName);
     if (base === 'inside') return 'inside';
 
     const parent = element.parentElement;
-    if (parent && isHorizontalContainer(parent)) return 'inside';
+    if (parent && isHorizontalContainer(parent, cache)) return 'inside';
     return 'sibling';
   }
+
+  /**
+   * 需要翻译的属性，与 Google 桌面翻译的取词列表一致：
+   * title / alt / placeholder / aria-label / aria-placeholder /
+   * aria-roledescription / aria-valuetext。
+   * 这些属性是图标按钮、图片、表单控件唯一的可读文案，漏翻等于控件失去语义。
+   */
+  const ATTRIBUTE_NAMES = Object.freeze([
+    'title',
+    'alt',
+    'placeholder',
+    'aria-label',
+    'aria-placeholder',
+    'aria-roledescription',
+    'aria-valuetext'
+  ]);
 
   /**
    * 属性层面的跳过判定：不含 SKIP_TAGS，也不做可见性检查。
@@ -393,13 +912,63 @@
     return null;
   }
 
+  /**
+   * 上标 / 下标是否处在公式语境
+   *
+   * 两类情况要跳过：
+   * 1. 内部含 <var> / <math> 等数学节点（层级已经说明它是公式）；
+   * 2. 自身文本是 poly(k) log(n)、O(log n) 这类表达式。
+   *
+   * 普通正文里的上标（如 "2<sup>nd</sup>"）文本不含数学结构符，不会被误杀。
+   */
+  function isMathScriptContext(element) {
+    const tag = element && element.tagName;
+    if (tag !== 'SUP' && tag !== 'SUB') return false;
+
+    // 子标签判定：不依赖 querySelector / textContent，测试桩与真实 DOM 行为一致
+    const stack = [(element.childNodes || [])];
+    let own = '';
+    while (stack.length) {
+      const children = stack.pop();
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i];
+        if (!child) continue;
+        if (child.nodeType === 3) {
+          own += child.nodeValue || '';
+          continue;
+        }
+        if (child.nodeType !== 1) continue;
+        const childTag = String(child.tagName || '').toUpperCase();
+        if (SKIP_TAGS.has(childTag)) return true;
+        const className = typeof child.className === 'string' ? child.className : '';
+        if (/math|katex/i.test(className)) return true;
+        stack.push(child.childNodes || []);
+      }
+    }
+
+    const text = normalizeText(own);
+    if (!text) return false;
+    if (MATH_FUNC_RE.test(text) || SHORT_VAR_RE.test(text)) return true;
+    return isMathExpression(text);
+  }
+
   /** 标签 / 属性层面的跳过判定（不含可见性检查，那一步单独做，因为它会触发布局） */
   function shouldSkipElement(element) {
     if (!element || element.nodeType !== 1) return 'not-element';
 
+    // SVG / MathML 的 tagName 是小写且不在 SKIP_TAGS 里（HTML 解析下 SVG 根是 "svg"），
+    // 只靠标签白名单会漏；命名空间是唯一可靠信号。测试桩没有该字段，按 HTML 处理。
+    const ns = element.namespaceURI;
+    if (ns && ns !== 'http://www.w3.org/1999/xhtml') return 'non-html';
+
     const tag = element.tagName;
     if (SKIP_TAGS.has(tag)) return `tag:${tag.toLowerCase()}`;
-    return shouldSkipAttributes(element);
+    if (isMathScriptContext(element)) return `math:${tag.toLowerCase()}`;
+    const attrs = shouldSkipAttributes(element);
+    if (attrs) return attrs;
+    const className = typeof element.className === 'string' ? element.className : '';
+    if (className && /math|katex/i.test(className)) return 'math-class';
+    return null;
   }
 
   /**
@@ -497,7 +1066,11 @@
       const children = element.children || [];
       for (let i = 0; i < children.length; i += 1) {
         const child = children[i];
-        if (child && child.shadowRoot && out.indexOf(child.shadowRoot) === -1) out.push(child.shadowRoot);
+        if (child && child.shadowRoot) {
+          if (out.indexOf(child.shadowRoot) === -1) out.push(child.shadowRoot);
+          // 组件套组件：shadow root 内部还可能挂着自己的 shadow root
+          visit(child.shadowRoot);
+        }
         visit(child);
       }
     };
@@ -519,11 +1092,13 @@
   }
 
   CLT.domRules = Object.freeze({
+    toArray,
     allRenderRoots,
     queryAllDeep,
     SKIP_SELECTOR,
     SKIP_TAGS,
     TEXT_SKIP_TAGS,
+    ATTRIBUTE_NAMES,
     hasBlockedAncestor,
     CONTROL_ROLES,
     CONTROL_COMPONENTS,
@@ -532,21 +1107,40 @@
     BLOCK_DESC_SELECTOR,
     getSkipReason,
     classifyText,
+    isSeparatorOnly,
+    protectedTokenReason,
+    protectTextTokens,
+    restoreTextTokens,
+    makeInlinePlaceholder,
+    makeRunSeparator,
+    splitByPlaceholders,
+    isMathExpression,
     isDateFormatTemplate,
     isTranslatableText,
     isBlockLevel,
+    isBlockLike,
+    isPreformatted,
+    hasBlockLikeDescendant,
+    createStyleCache,
+    getStyleOf,
     insertMode,
     insertModeFor,
     isHorizontalContainer,
     isInsideContentRegion,
+    isPrewarmRegion,
     isControlRegion,
     isShortLabelRegion,
     isShortText,
     electGroupMode,
     normalizeText,
+    ownTextOf,
     textOfBlock,
     splitForTranslation,
     shouldSkipElement,
-    shouldSkipAttributes
+    shouldSkipAttributes,
+    translateIntentOf,
+    resolveTranslateIntent,
+    hasTranslateOverride,
+    isTranslateOptOutSkip
   });
 })();

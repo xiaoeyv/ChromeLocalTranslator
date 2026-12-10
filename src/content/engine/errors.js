@@ -14,8 +14,8 @@
   const { ERROR_CODES, ERROR_MESSAGES } = CLT;
 
   class EngineError extends Error {
-    constructor({ code, message, retryable, detail }) {
-      super(message || ERROR_MESSAGES[code] || ERROR_MESSAGES.E_INTERNAL);
+    constructor({ code, message, retryable, detail, langLabel }) {
+      super(message || CLT.formatErrorMessage(code, langLabel));
       this.name = 'EngineError';
       this.code = code;
       this.retryable = !!retryable;
@@ -35,8 +35,9 @@
    * @param {string} code
    * @param {*} [detail]
    * @param {string} [message] 覆盖默认文案
+   * @param {string} [langLabel] 填入 NEED_USER_GESTURE 模板 %s 的语言标签
    */
-  function create(code, detail, message) {
+  function create(code, detail, message, langLabel) {
     const retryableCodes = new Set([
       ERROR_CODES.NEED_USER_GESTURE,
       ERROR_CODES.DOWNLOAD_FAILED,
@@ -48,9 +49,10 @@
     ]);
     return new EngineError({
       code,
-      message: message || ERROR_MESSAGES[code] || ERROR_MESSAGES.E_INTERNAL,
+      message: message || CLT.formatErrorMessage(code, langLabel),
       retryable: retryableCodes.has(code),
-      detail
+      detail,
+      langLabel
     });
   }
 
@@ -63,9 +65,10 @@
   /**
    * @param {*} err 原生异常
    * @param {'availability'|'prepare'|'translate'|'detect'} context 用于区分「下载失败」与「翻译失败」
+   * @param {string} [langLabel] 语言标签，NotAllowedError 时填进提示文案
    * @returns {EngineError}
    */
-  function toEngineError(err, context) {
+  function toEngineError(err, context, langLabel) {
     if (isEngineError(err)) return err;
 
     const name = err && err.name ? String(err.name) : '';
@@ -81,7 +84,7 @@
       case 'AbortError':
         return create(ERROR_CODES.CANCELLED, { name, message });
       case 'NotAllowedError':
-        return create(ERROR_CODES.NEED_USER_GESTURE, { name, message });
+        return create(ERROR_CODES.NEED_USER_GESTURE, { name, message }, null, langLabel);
       case 'NotSupportedError':
         return create(ERROR_CODES.UNSUPPORTED, { name, message });
       case 'QuotaExceededError':

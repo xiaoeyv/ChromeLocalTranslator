@@ -14,12 +14,14 @@ const CLT_FILE_BASE = chrome.runtime.getURL('src/');
 importScripts(
   `${CLT_FILE_BASE}shared/constants.js`,
   `${CLT_FILE_BASE}shared/messages.js`,
+  `${CLT_FILE_BASE}content/engine/lang.js`,
   `${CLT_FILE_BASE}background/settings.js`,
   `${CLT_FILE_BASE}background/cache/idb.js`,
   `${CLT_FILE_BASE}background/cache/cache-store.js`,
   `${CLT_FILE_BASE}background/injector.js`,
   `${CLT_FILE_BASE}background/menus.js`,
-  `${CLT_FILE_BASE}background/router.js`
+  `${CLT_FILE_BASE}background/router.js`,
+  `${CLT_FILE_BASE}background/auto-prompt.js`
 );
 
 (function () {
@@ -28,6 +30,8 @@ importScripts(
   const CLT = globalThis.CLT;
 
   CLT.bg.setupContextMenus();
+  // 页面语言 ≠ 目标语言时自动打开面板（需用户在设置页显式授予可选站点权限）
+  CLT.bg.setupAutoPrompt();
   chrome.runtime.onMessage.addListener(CLT.bg.handleMessage);
   chrome.contextMenus.onClicked.addListener(CLT.bg.handleMenuClick);
 

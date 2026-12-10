@@ -28,6 +28,7 @@
     !CLT.pageStyles ||
     !CLT.cacheClient ||
     !CLT.content ||
+    !CLT.protector ||
     !CLT.content.SelectionCard ||
     !CLT.content.PageTranslator
   ) {
@@ -73,14 +74,26 @@
     };
   }
 
-  function ok(sendResponse, id, data) {
-    sendResponse(CLT.messages.createSuccessResponse(id, data));
+  function ok(sendResponse, id, data, frameId) {
+    sendResponse(CLT.messages.createSuccessResponse(id, data, frameId));
   }
 
-  function fail(sendResponse, id, code, message, retryable, detail) {
+  function fail(sendResponse, id, code, message, retryable, detail, frameId) {
     sendResponse(
-      CLT.messages.createErrorResponse(id, code, message || CLT.ERROR_MESSAGES[code], retryable, detail)
+      CLT.messages.createErrorResponse(
+        id,
+        code,
+        message || CLT.formatErrorMessage(code),
+        retryable,
+        detail,
+        frameId
+      )
     );
+  }
+
+  /** 子帧消息回显 frameId；顶层为 0 时不写入信封，保持旧协议兼容 */
+  function replyFrame(message) {
+    return CLT.messages.frameOf(message);
   }
 
   function pairLabel(source, target) {
@@ -112,8 +125,14 @@
    * - 模型未下载 → 打开设置去下载
    * - 源语言判不出 → 打开设置手动指定源语言
    */
-  function actionFor(error) {
+  function actionFor(error, missingModel) {
     const code = error && error.code;
+    if (code === ERROR_CODES.NEED_USER_GESTURE && missingModel) {
+      return {
+        label: '一键下载模型',
+        onClick: () => requestDownloadModels([missingModel])
+      };
+    }
     if (code === ERROR_CODES.NEED_USER_GESTURE) {
       return { label: '打开设置', onClick: requestOpenOptions };
     }
@@ -127,6 +146,15 @@
   function requestOpenOptions() {
     // 内容脚本拿不到 chrome.runtime.openOptionsPage，交给 SW 执行
     CLT.messages.sendRequest((message) => chrome.runtime.sendMessage(message), MSG_TYPES.UI_OPEN_OPTIONS);
+  }
+
+  /** 带上具体缺失模型打开 Options：SW 会把列表编码进 URL，Options 显示批量下载面板 */
+  function requestDownloadModels(models) {
+    CLT.messages.sendRequest(
+      (message) => chrome.runtime.sendMessage(message),
+      MSG_TYPES.UI_DOWNLOAD_MODELS,
+      { models }
+    );
   }
 
   const selectionCtx = {
@@ -250,7 +278,7 @@
           source: text,
           message: detection.error.message,
           meta: `${pairLabel(source, target)} · ${errorTag(detection.error)}`,
-          action: actionFor(detection.error)
+          action: actionFor(detection.error, { kind: 'detector' })
         });
         ok(sendResponse, message.id, {
           status: 'selection-error',
@@ -299,7 +327,7 @@
     const result = await CLT.engine.translate(
       text,
       { source: resolvedSource, target },
-      { signal: controller.signal }
+      { signal: controller.signal, priority: 'user' }
     );
 
     if (token !== selectionCtx.token) {
@@ -327,7 +355,7 @@
       source: text,
       message: result.error.message,
       meta: `${pairLabel(resolvedSource, target)} · ${errorTag(result.error)}`,
-      action: actionFor(result.error)
+      action: actionFor(result.error, { kind: 'pair', source: resolvedSource, target })
     });
     ok(sendResponse, message.id, {
       status: 'selection-error',
@@ -339,8 +367,9 @@
   async function handlePageStart(message, sendResponse) {
     const src = message.payload?.src;
     const tgt = message.payload?.tgt;
+    const frameId = replyFrame(message);
     if (typeof src !== 'string' || typeof tgt !== 'string') {
-      fail(sendResponse, message.id, ERROR_CODES.BAD_REQUEST, '缺少源语言或目标语言');
+      fail(sendResponse, message.id, ERROR_CODES.BAD_REQUEST, '缺少源语言或目标语言', false, null, frameId);
       return;
     }
 
@@ -353,7 +382,10 @@
       dynamic: message.payload?.dynamic !== false,
       cache: message.payload?.cache !== false,
       mode: message.payload?.mode,
-      restart: message.payload?.restart === true
+      restart: message.payload?.restart === true,
+      maxUnits: message.payload?.maxUnits,
+      maxChars: message.payload?.maxChars,
+      maxDynamicUnits: message.payload?.maxDynamicUnits
     });
 
     if (!result.ok) {
@@ -363,29 +395,44 @@
         result.error.code,
         result.error.message,
         result.error.retryable,
-        result.error.detail
+        result.error.detail,
+        frameId
       );
       return;
     }
 
-    ok(sendResponse, message.id, { state: result.data });
+    ok(sendResponse, message.id, { state: result.data }, frameId);
   }
 
   function handlePageRestore(message, sendResponse) {
     card.close();
     const restored = pageTranslator.restore();
-    ok(sendResponse, message.id, { restored, state: pageTranslator.snapshot() });
+    ok(sendResponse, message.id, { restored, state: pageTranslator.snapshot() }, replyFrame(message));
   }
 
   function handlePing(message, sendResponse) {
-    ok(sendResponse, message.id, {
-      alive: true,
-      phase: PHASE,
-      href: location.href,
-      secureContext: window.isSecureContext,
-      hasTranslator: CLT.aiApi.translatorSupported(),
-      hasLanguageDetector: CLT.aiApi.detectorSupported()
-    });
+    ok(
+      sendResponse,
+      message.id,
+      {
+        alive: true,
+        phase: PHASE,
+        href: location.href,
+        secureContext: window.isSecureContext,
+        hasTranslator: CLT.aiApi.translatorSupported(),
+        hasLanguageDetector: CLT.aiApi.detectorSupported()
+      },
+      replyFrame(message)
+    );
+  }
+
+  function handleProtectSet(message, sendResponse) {
+    const enabled = CLT.protector.set(message.payload?.enabled === true);
+    ok(sendResponse, message.id, enabled, replyFrame(message));
+  }
+
+  function handleProtectState(message, sendResponse) {
+    ok(sendResponse, message.id, CLT.protector.state(), replyFrame(message));
   }
 
   function handleMessage(message, sender, sendResponse) {
@@ -422,7 +469,15 @@
           return false;
 
         case MSG_TYPES.PAGE_STATE:
-          ok(sendResponse, message.id, { state: pageTranslator.snapshot() });
+          ok(sendResponse, message.id, { state: pageTranslator.snapshot() }, replyFrame(message));
+          return false;
+
+        case MSG_TYPES.PROTECT_SET:
+          handleProtectSet(message, sendResponse);
+          return false;
+
+        case MSG_TYPES.PROTECT_STATE:
+          handleProtectState(message, sendResponse);
           return false;
 
         default:

@@ -42,7 +42,12 @@
 
   /**
    * 取得（或创建）检测器实例。并发调用复用同一个 Promise，避免重复下载。
-   * @param {{onProgress?: Function, signal?: AbortSignal, timeoutMs?: number}} [options]
+   *
+   * 关键：这个 Promise 是全局共享的，绝不能绑定单次划词请求的 signal。
+   * 否则「新请求取代旧请求 → abort 旧 signal」会连带取消共享的创建 Promise，
+   * 后一个请求复用它时就直接拿到 E_CANCELLED（浮层显示「操作已取消」）。
+   * 取消只作用于单次 detect 调用；创建的兜底是超时与 dispose()。
+   * @param {{onProgress?: Function, timeoutMs?: number}} [options]
    */
   function ensure(options) {
     const opts = options || {};
@@ -62,7 +67,6 @@
     };
 
     const task = CLT.aiApi.createDetector({
-      signal: opts.signal,
       onProgress: (loaded) => emit({ phase: 'downloading', loaded })
     })
       .then((instance) => {
@@ -71,7 +75,8 @@
       })
       .catch((err) => {
         instancePromise = null;
-        throw errs.toEngineError(err, 'prepare');
+        // 检测器是全局单模型，没有语言对；用「语言检测」告诉用户要下载哪一个
+        throw errs.toEngineError(err, 'prepare', '语言检测');
       });
 
     instancePromise = task;
@@ -106,6 +111,25 @@
       return toResult({ status: 'available' });
     } catch (err) {
       return failure(err, 'prepare');
+    }
+  }
+
+  /**
+   * 在页面点击回调里直接创建检测模型。
+   * 与 prepare() 一样不先 availability()：网页 origin 上可用性会被反指纹伪装，
+   * create() 必须在用户手势的同一个任务里调用。
+   */
+  function prime(options) {
+    try {
+      if (!isSupported()) {
+        return Promise.resolve(failure(errs.create(ERROR_CODES.UNSUPPORTED, { api: 'LanguageDetector' }), 'prepare'));
+      }
+      return ensure(options || {}).then(
+        () => toResult({ status: 'available' }),
+        (err) => failure(err, 'prepare')
+      );
+    } catch (err) {
+      return Promise.resolve(failure(err, 'prepare'));
     }
   }
 
@@ -168,10 +192,11 @@
    * 把「自动检测源语言」收敛成一个可用的源语言
    *
    * 阶梯（前面的优先，越往后越保守）：
-   * 1. 文本本身已是目标语言 → 直接返回目标语言，调用方会跳过翻译（也省掉一次检测）
+   * 1. 文字本身能判语种时先判文字；只有文字语种等于目标语言才算"已是目标语言"
+   *    （文字分不出语种的拉丁/西里尔才退回目标文字占比）
    * 2. 高置信度检测结果
    * 3. 纯 ASCII → en
-   * 4. 文字种类可唯一判定（假名/谚文/汉字/希腊/希伯来/阿拉伯/泰/天城文…）→ 按文字判
+   * 4. 检测不可用时按文字种类兜底（假名/谚文/汉字/希腊/希伯来/阿拉伯/泰/天城文…）
    * 5. 文本足够长时采信模型首选（短文本的置信度没有意义）
    * 6. 仍无法判定 → 报错并引导手动指定源语言
    *
@@ -182,8 +207,21 @@
     const opts = options || {};
     const value = typeof text === 'string' ? text : '';
 
-    // 1) 已经是目标语言：不检测、不翻译
-    if (opts.target && CLT.lang.looksLikeTarget(value, opts.target)) {
+    // 1) 文字本身能判定语种时，以文字为准判断"是否已是目标语言"。
+    //    zh / ja 共用汉字：日文段落在目标中文下会被 looksLikeTarget 误判成中文
+    //    （中文段落对目标日文同理），必须先看假名再谈目标文字占比。
+    const scripted = CLT.lang.scriptLanguage(value);
+    if (scripted) {
+      if (opts.target && CLT.lang.isSameLanguage(scripted, opts.target)) {
+        return toResult({
+          lang: CLT.lang.toUiCode(opts.target),
+          confidence: 1,
+          strategy: 'target',
+          sameLanguage: true
+        });
+      }
+    } else if (opts.target && CLT.lang.looksLikeTarget(value, opts.target)) {
+      // 文字分不出语种（拉丁/西里尔）时，才退回目标文字占比启发式
       return toResult({
         lang: CLT.lang.toUiCode(opts.target),
         confidence: 1,
@@ -210,7 +248,6 @@
     }
 
     // 4) 文字种类可判（不依赖检测模型）
-    const scripted = CLT.lang.scriptLanguage(value);
     if (scripted) {
       return toResult({ lang: CLT.lang.toUiCode(scripted), confidence: 0, strategy: 'script' });
     }
@@ -267,6 +304,7 @@
     availability,
     ensure,
     prepare,
+    prime,
     detect,
     resolveSource,
     dispose

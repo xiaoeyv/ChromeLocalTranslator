@@ -10,23 +10,27 @@
 
 ```bash
 node tools/audit.cjs                  # 发布前审计：权限/隐私/危险 API/资源完整性
-node tools/smoke-engine.cjs           # 56 项
-node tools/smoke-sw.cjs               # 23 项
+node tools/smoke-engine.cjs           # 106 项
+node tools/smoke-scheduler.cjs        # 22 项
+node tools/smoke-sw.cjs               # 41 项
 node tools/smoke-card.cjs             # 13 项
-node tools/smoke-page.cjs             # 115 项
-node tools/smoke-page-translator.cjs  # 136 项
+node tools/smoke-page.cjs             # 212 项
+node tools/smoke-page-translator.cjs  # 347 项
 node tools/smoke-cache.cjs            # 23 项
+node tools/smoke-protect.cjs          # 22 项
+node tools/smoke-options.cjs          # 10 项
 ```
 
-合计 **366 项**自动化断言（不含审计的 13 项静态检查）。
+合计 **796 项**自动化断言（不含审计的 13 项静态检查）。
 
 | 脚本 | 覆盖的关键行为 |
 |---|---|
 | `smoke-engine` | 语言映射（`zh-Hans→zh`、`zh-TW→zh-Hant`、`en-US→en`、`eng→null`）、四种 availability、下载进度单调性、并发只 create 一次、串行度恒为 1、`NotAllowedError→E_NEED_USER_GESTURE`、下载/翻译失败分类、超时后仍串行、Abort→`E_CANCELLED`、`dispose` 释放、检测器阈值与 ASCII 兜底、语言对参数别名 |
-| `smoke-sw` | 设置读写与非法键拒绝、内容脚本不能改设置/驱动页面、`page.state` 未注入时不注入、`page.start` 注入+转发、受限页归一化、缓存四个消息在 IndexedDB 不可用时降级、伪造来源/未知类型/非法协议版本拒绝 |
+| `smoke-scheduler` | cost 估算与长文本加权、clamp 到桶容量、user > visible > background、并发恒为 1、同文去重共用一次推理、超时不释放并发槽、取消排队任务不执行、令牌桶按补充速率等待、排队上限 `E_BUSY`、统计字段 |
+| `smoke-sw` | 设置读写与非法键拒绝、内容脚本不能改设置/驱动页面、`page.state` 未注入时不注入、`page.start` 注入+转发、受限页归一化、缓存四个消息在 IndexedDB 不可用时降级、伪造来源/未知类型/非法协议版本拒绝、**自动提示判定**（语言不同弹 / 同语言不弹 / 已翻译不弹 / 未授权不弹 / 开关关闭不弹 / 后台标签页不弹 / 同导航去重，`autoPrompt` 校验与持久化） |
 | `smoke-card` | 定位：默认下置、下方不足翻转、上下都不够夹取、左右贴边收敛、卡片高于视口、整数像素 |
 | `smoke-page` | 硬跳过（`pre/code/script/svg/textarea/input/select/translate=no/notranslate/contenteditable/aria-hidden/hidden/自身节点/popover/Tooltip/VisuallyHidden/KeybindingHint/sr-only`）、**控件区判定**（`nav`/`header`/`button`/`role=navigation,banner,toolbar,menu`/`a[role=button]`/`data-component`/toolbar 与 breadcrumb 类名，且文章内 `header` 不算控件区）、**短标签判定**（≤4 词 / ≤48 字符 / 含链接按钮）、横向 flex/grid 判定与插入模式降级、插入模式（`p/h*`→兄弟，`li/td/...`→内部）、空白规范化、`<br>→\n`、内联拼接、句子切分、**取块文本排除 `<style>/<script>`/内联 `code`/`button`、祖先链阻断**、**同级项整组模式投票（全短→原地 / 有正文→双语）**、**同语言文字占比判定** |
-| `smoke-page-translator` | 块收集数量、兄弟/内部插入、flex 行内卡片内部插入、自身 flex 容器不作为单元、**表格整行统一模式（全短整行原地、含正文整行双语、不混用）**、**同语言段落不进模型（中文原样保留、引擎只收到英文）**、控件区原地替换（文本节点写回、控件子节点数不变、正文仍走双语）、restore 还原控件原文且节点失效时不抛错、`pre` 零译文、原文不被修改、记忆命中、缓存命中不调模型、缓存写回、恢复原文（节点/属性/样式全清）、致命错误中止、非致命错误继续、取消后不插入迟到译文、二次翻译全命中缓存、零处理必须报错 |
+| `smoke-page-translator` | 块收集数量、兄弟/内部插入、flex 行内卡片内部插入、自身 flex 容器不作为单元、**表格整行统一模式（全短整行原地、含正文整行双语、不混用）**、**同语言段落不进模型（中文原样保留、引擎只收到英文）**、控件区原地替换（文本节点写回、控件子节点数不变、正文仍走双语）、restore 还原控件原文且节点失效时不抛错、`pre` 零译文、原文不被修改、记忆命中、缓存命中不调模型、缓存写回、恢复原文（节点/属性/样式全清）、致命错误中止、非致命错误继续、取消后不插入迟到译文、二次翻译全命中缓存、零处理必须报错、**短句合并（一次请求翻多段、分隔符切回、结构损坏退回逐段）、首屏 visible / 动态 background 优先级** |
 | `smoke-cache` | 主键含版本、同文本不同目标语言不冲突、SHA-256 稳定性、体积估算、LRU 淘汰到 90%、超体积淘汰、上限为 0 全清、消息装箱（条数/字符双维）、**旧版本键判定与清理** |
 | `audit` | 权限白名单、`host_permissions` 为空、无 `web_accessible_resources`/CSP 放宽/`externally_connectable`、manifest 引用文件存在、注入列表文件存在、无 `eval`/`new Function`/`innerHTML`/网络 API/动态 import、全部脚本可编译、`PRIVACY.md` 存在 |
 
@@ -58,6 +62,9 @@ node tools/smoke-cache.cjs            # 23 项
 | F18 | 模型下载 | Options 选未下载语言对 → 下载 | 进度条单调到 100%，期间按钮禁用；完成后徽章「已就绪」 | `[manual]` |
 | F19 | 动态内容 | 测试页点「Add a paragraph」 | 约 0.5s 后新段落自动出译文 | `[manual]` |
 | F20 | Popup 状态 | 翻译中打开/关闭 Popup | 重开后状态与进度恢复，按钮保持禁用 | `[manual]` |
+| F21 | 自动提示（可选） | Options 勾选「页面不是目标语言时自动打开面板」→ 同意站点授权 → 新标签打开非目标语言页面 | 页面加载完成后 Popup 自动弹出；同语言页面、已翻译页面不弹；取消勾选后 Popup 不再自动出现 | `[auto]`+`[manual]` |
+| F22 | 自动提示撤销 | 勾选并授权后取消勾选 → `chrome://extensions` 查看站点访问 | 授权被撤销（`chrome.permissions.contains` 为 false）；页面翻译功能不受影响 | `[manual]` |
+| F23 | 推理调度 | 长页面整页翻译过程中打开 Options 底部引擎统计，并同时划词 | 统计显示队列/令牌/去重；划词译文明显优先于后台段落返回 | `[manual]` |
 | F21 | 站点框架保护 | 在 GitHub Issue 页整页翻译 | 顶栏/导航/工具栏/按钮/Tooltip 均无插入节点；正文描述与评论正常双语；顶栏仍是单行 | `[auto]`（规则）+`[manual]` |
 | F22 | 横向布局保护 | 指标卡/按钮组等 flex 行内翻译 | 译文出现在卡片内部，该行不新增列、不换行 | `[auto]`+`[manual]` |
 | F23 | 控件区原地替换 | 测试页顶部导航/面包屑/按钮 | 链接与按钮文案直接变中文；`<a>`/`<button>` 仍在、点击仍生效；顶栏仍单行 | `[auto]`+`[manual]` |
@@ -143,6 +150,7 @@ node tools/audit.cjs      # 期望 ALL_PASS
 人工复核项：
 
 - [ ] `manifest.json` 仅含 `contextMenus / storage / scripting / activeTab`，`host_permissions` 为空。
+- [ ] `optional_host_permissions` 只有 `<all_urls>`，默认未授予；关闭设置页「自动提示」后 `chrome.permissions.contains` 应回到 false。
 - [ ] 无 `web_accessible_resources`、无 `content_security_policy` 改写、无 `externally_connectable`。
 - [ ] 源码无 `fetch` / `XMLHttpRequest` / `WebSocket` / `sendBeacon`（`audit` 已覆盖）。
 - [ ] `chrome://net-export` 录制：划词 + 整页翻译期间**无外部请求**。
