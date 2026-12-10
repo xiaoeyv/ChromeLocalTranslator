@@ -4,7 +4,12 @@
 
 ## [Unreleased]
 
-本次改动参考 Google 桌面整页翻译的节点模型，重做「同一段文字如何送翻与写回」，并新增可选的「页面语言自动提示」。
+（暂无）
+
+## [1.1.0] — 2026-12-11
+
+本次发布是**整页翻译与大页面稳定性**的一轮升级：参考 Google 桌面整页翻译重做送翻与写回，
+新增视口懒加载、短句合并与推理调度器，并补齐多帧翻译、划词保护与可选的「页面语言自动提示」。
 
 ### Added
 
@@ -15,14 +20,21 @@
 - 新增推理调度器 `src/content/engine/scheduler.js`：优先级（划词/用户 > 首屏 > 后台增量）、同文去重、按字符折算的令牌桶、调用方超时/取消；默认并发 1（上限 2），并发槽在底层推理真正结束后才释放。
 - 整页首屏批次标记为 `visible`、懒加载与动态补翻标记为 `background`、划词标记为 `user`，用户主动操作永远排在后台增量前。
 - 新增短句合并：相邻阅读区短段落合并为一次请求（≤4 段 / ≤600 字符），按私有区分隔符切回；结构异常自动退回逐段。统计新增 `mergeGroups / mergedUnits / mergeFallbacks`，Popup 显示「合并 n 段」。
+- **多帧翻译**：设置开启 `translateIframes` 后逐帧注入并翻译可访问的 iframe，预算按可达帧数等分（每帧至少 1）；缺失模型列表跨帧合并去重，单帧失败不阻断其他帧；新增 `page.lang` 读取 DOM lang 供 Popup 展示。
+- **划词保护模式**：`src/content/protect/protector.js` 在捕获阶段临时禁用点击/跳转/表单提交，保留右键翻译与划词；状态存在页面内，Popup 每次打开回读。
+- **Popup / Options 完善**：当前页展示模式切换、缺失模型卡片与一键下载、页面语言展示；Options 增加缓存统计/上限/清空、模型批量下载与设置自动保存。
 
 ### Changed
 
 - 混合语言段落按片段判定：整段同源才整句送翻；中文段里的英文链接只补翻链接，段落自身文字保持原样。
 - 整句连译可命中页内记忆；跨会话缓存按片段保存，全部片段命中时拼回整句，避免重复推理。
 - 模型弄丢/打乱分隔占位符时自动退回逐文本节点翻译，保证不会整段漏翻或写错位。
+
+### Fixed
+
 - `classifyText` 的 token 级规则（`..`、结尾 `域名/路径`）只作用于不含空白的单个 token，修复「以裸域名结尾或含省略号的长段落被整段判成 path 而不翻」。
 - 长段落按块保护 token：某一块占位符被模型改坏时只对该块做一次无占位重译（`diag.token-retry`），不再让整段 1000+ 字符正文一起消失。
+- 调度器的并发槽只在底层推理真正结束后释放，修复「调用方超时后下一个请求与仍在推理的模型重叠」。
 
 ## [1.0.3] — 2026-12-05
 
@@ -183,6 +195,7 @@
 - 无痕模式不支持。
 - 已翻译页面再次翻译会先恢复再重译（幂等，但有重建开销）。
 
+[1.1.0]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.1.0
 [1.0.3]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.3
 [1.0.2]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.2
 [1.0.1]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.1

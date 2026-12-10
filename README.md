@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Chrome-128%2B-4285F4?logo=googlechrome&logoColor=white)
 ![Manifest](https://img.shields.io/badge/Manifest-V3-blue)
-![Version](https://img.shields.io/badge/version-1.0.3-blue)
+![Version](https://img.shields.io/badge/version-1.1.0-blue)
 ![ZIP](https://img.shields.io/badge/ZIP-101%20KB-informational)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-orange)
 ![Host permissions](https://img.shields.io/badge/host%20permissions-0-brightgreen)
