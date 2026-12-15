@@ -181,6 +181,37 @@
     </section>
 
     <section class="card">
+      <h2>推理限流</h2>
+      <div class="field field-inline">
+        <div>
+          <label for="rate-limit-enabled">启用推理限流</label>
+          <p class="note">
+            开启后按令牌桶限制单位时间送入模型的文本量，避免整页/动态翻译把本地推理压满；
+            划词（用户主动操作）始终优先，不受后台限流排队影响。关闭后仅受并发与模型本身速度限制。
+          </p>
+        </div>
+        <input type="checkbox" id="rate-limit-enabled" />
+      </div>
+
+      <div class="field">
+        <label for="rate-limit-refill">每秒补充令牌</label>
+        <select id="rate-limit-refill"></select>
+        <p class="note">
+          1 个令牌约等于 250 字符（短文本最低按 0.2 个令牌计）。令牌补充越快，整页与动态翻译推进越快。
+        </p>
+      </div>
+
+      <div class="field">
+        <label for="rate-limit-capacity">令牌桶容量（突发）</label>
+        <select id="rate-limit-capacity"></select>
+        <p class="note">
+          短时间最多可累积的令牌数，决定可突发处理的文本量；单个长请求的折算上限也不会超过该容量。
+        </p>
+      </div>
+      <p class="note">设置在下一次整页翻译或划词请求时生效（已打开页面会收到新的限流配置）。</p>
+    </section>
+
+    <section class="card">
       <h2>高级</h2>
       <div class="field field-inline">
         <div>
@@ -204,6 +235,7 @@
   <script src="../../content/engine/api.js"></script>
   <script src="../../content/engine/errors.js"></script>
   <script src="../../content/engine/queue.js"></script>
+  <script src="../../content/engine/scheduler.js"></script>
   <script src="../../content/engine/detector.js"></script>
   <script src="../../content/engine/engine.js"></script>
   <script src="../../content/cache-client.js"></script>

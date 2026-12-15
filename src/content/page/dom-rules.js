@@ -601,6 +601,8 @@
     }
     if (!hit) return false;
     if (!isTranslateOptOutNode(hit)) return true;
+    // 文档根上的 translate="no" / .notranslate 只用于拒绝自动翻译，不阻断用户主动触发的整页翻译
+    if (isPageRootElement(hit)) return false;
     if (!hasTranslateYesBetween(element, hit)) return true;
 
     // 覆写点之上仍可能有硬跳过标签（<pre translate="no"><span class="translate">）
@@ -609,7 +611,9 @@
     while (node && guard < 512) {
       if (node.nodeType === 1) {
         if (SKIP_TAGS.has(node.tagName)) return true;
-        if (node.hasAttribute && (node.hasAttribute('data-clt') || node.hasAttribute('data-clt-state'))) return true;
+        // data-clt 是我们插入的译文节点（硬跳过）；data-clt-state 只是原文块的状态标记，
+        // 不能作为祖先阻断条件，否则已翻容器里显式 translate="yes" 的子树会被误杀。
+        if (node.hasAttribute && node.hasAttribute('data-clt')) return true;
         if (node.hidden) return true;
         if (node.getAttribute && node.getAttribute('aria-hidden') === 'true') return true;
         if (node.hasAttribute && node.hasAttribute('popover')) return true;
@@ -894,14 +898,35 @@
   ]);
 
   /**
+   * 页面文档根（<html> / <body>）。
+   *
+   * 有些站点会在文档根上写 translate="no" / .notranslate 来阻止浏览器自动翻译
+   * （Tokopedia 的 <html lang="id" translate="no"> 就是这种情况）。用户点击扩展按钮
+   * 属于显式翻译请求，不能因为页面级 opt-out 就把整页判成不可翻译——否则全页兜底收集
+   * 能翻、动态补翻却不能翻，两条链路行为不一致。只忽略文档根，后代元素上的
+   * translate="no" / .notranslate 仍按原语义跳过。
+   */
+  function isPageRootElement(element) {
+    if (!element || element.nodeType !== 1) return false;
+    const tag = String(element.tagName || '').toUpperCase();
+    return tag === 'HTML' || tag === 'BODY';
+  }
+
+  /**
    * 属性层面的跳过判定：不含 SKIP_TAGS，也不做可见性检查。
    * placeholder 收集要复用这套规则，但 INPUT/TEXTAREA 标签本身不能作为跳过理由。
    */
   function shouldSkipAttributes(element) {
     if (!element || element.nodeType !== 1) return 'not-element';
-    if (element.hasAttribute('data-clt') || element.hasAttribute('data-clt-state')) return 'ours';
-    if (element.getAttribute('translate') === 'no') return 'translate=no';
-    if (element.classList && element.classList.contains('notranslate')) return 'notranslate';
+    // 只跳过「我们插入的译文节点」。data-clt-state 是打在**原文块**上的状态标记，
+    // 它只说明"这块文字翻过"，不代表子树里没有新内容：电商卡片/信息流容器被动态
+    // 追加节点或改写文字后，整棵剪枝会让新内容永远收不到。是否重复翻译由收集阶段
+    // 的 isSkipped（isUnitHandled / staleBlockOwner）逐单元判定，不在这里整棵拦。
+    if (element.hasAttribute('data-clt')) return 'ours';
+    if (!isPageRootElement(element)) {
+      if (element.getAttribute('translate') === 'no') return 'translate=no';
+      if (element.classList && element.classList.contains('notranslate')) return 'notranslate';
+    }
     if (element.isContentEditable) return 'editable';
     if (element.getAttribute('aria-hidden') === 'true') return 'aria-hidden';
     if (element.hidden) return 'hidden';
@@ -972,10 +997,10 @@
   }
 
   /**
-   * 是否属于「控件 / 导航 / 短标签」区域 —— 这类区域的译文走**原地替换**，不走双语插入
+   * 是否属于「控件 / 导航 / 短标签」区域
    *
-   * 判定理由：这些位置几乎都是横向排布 + 带链接/事件，插入块级节点必然挤乱布局；
-   * 而它们的文案很短，双语对照也没有阅读价值，直接替换文本节点最稳。
+   * 这些位置几乎都是横向排布 + 带链接/事件，不能插块级兄弟节点；
+   * 沉浸式下走原地替换文本节点，双语模式下改为在控件内部插入行内译文（保留原文）。
    */
   function isControlRegion(element) {
     if (!element || element.nodeType !== 1) return false;
@@ -1055,17 +1080,34 @@
   /**
    * 收集 document + 所有 open shadow root（closed root 浏览器不给访问，只能放弃）。
    * 恢复原文 / 样式清理必须跨 shadow 边界，否则组件库内部的 .clt-tr 会残留。
+   *
+   * 可选 onElement 回调在遍历每个元素时触发（包括 shadow 内元素），
+   * 让调用方复刻同一次遍历登记候选宿主，不用为了找自定义元素再扫一遍 DOM。
    */
-  function allRenderRoots(root) {
+  function allRenderRoots(root, onElement) {
     const out = [];
     const start = root || (typeof document !== 'undefined' ? document : null);
     if (!start) return out;
     out.push(start);
+    const notify = typeof onElement === 'function' ? onElement : null;
+    const visited = typeof WeakSet === 'function' ? new WeakSet() : null;
 
     const visit = (element) => {
+      if (!element) return;
+      if (visited) {
+        if (visited.has(element)) return;
+        visited.add(element);
+      }
       const children = element.children || [];
       for (let i = 0; i < children.length; i += 1) {
         const child = children[i];
+        if (notify && child) {
+          try {
+            notify(child);
+          } catch (err) {
+            // 回调异常不影响渲染根枚举
+          }
+        }
         if (child && child.shadowRoot) {
           if (out.indexOf(child.shadowRoot) === -1) out.push(child.shadowRoot);
           // 组件套组件：shadow root 内部还可能挂着自己的 shadow root
@@ -1138,6 +1180,7 @@
     splitForTranslation,
     shouldSkipElement,
     shouldSkipAttributes,
+    isPageRootElement,
     translateIntentOf,
     resolveTranslateIntent,
     hasTranslateOverride,

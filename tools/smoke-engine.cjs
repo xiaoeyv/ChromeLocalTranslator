@@ -716,6 +716,22 @@ function namedError(name, message) {
   const unsupported = await engine.availability({ source: 'en', target: 'zh-Hans' });
   check('无 Translator 全局 → E_UNSUPPORTED', !unsupported.ok && unsupported.error.code === 'E_UNSUPPORTED');
 
+  /* ---------- 10. 运行时限流配置 ---------- */
+  const configured = engine.configure({
+    rateLimitEnabled: false,
+    rateLimitRefill: 16,
+    rateLimitCapacity: 32
+  });
+  const configuredQueue = engine.stats().queue || {};
+  check(
+    'engine.configure 更新调度器限流参数',
+    configured.ok &&
+      configuredQueue.rateLimitEnabled === false &&
+      configuredQueue.refillPerSec === 16 &&
+      configuredQueue.capacity === 32,
+    { configured, queue: configuredQueue }
+  );
+
   let failed = 0;
   for (const item of results) {
     if (!item.pass) failed += 1;

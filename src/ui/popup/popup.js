@@ -19,18 +19,15 @@
   const $ = (id) => document.getElementById(id);
 
   const ui = {
-    badge: $('engine-badge'),
-    hint: $('engine-hint'),
     source: $('source-lang'),
     target: $('target-lang'),
     translate: $('btn-translate'),
     restore: $('btn-restore'),
     status: $('status'),
-    version: $('version'),
-    optionsLink: $('open-options'),
+    menuBtn: $('btn-menu'),
+    menuPanel: $('popup-menu'),
     optionsBtn: $('btn-options'),
     protect: $('btn-protect'),
-    protectHint: $('protect-hint'),
     missingCard: $('missing-models'),
     missingList: $('missing-list'),
     missingHint: $('missing-hint'),
@@ -49,8 +46,6 @@
     mode: CLT.DEFAULT_SETTINGS.defaultMode,
     /** 当前页 DOM lang 探测结果 */
     domLang: null,
-    /** 本地引擎状态的基础说明，页面语言提示会追加在后面 */
-    envHint: '',
     /** 多帧聚合结果：仅开启 translateIframes 时由 SW 下发 */
     frames: [],
     /** 划词保护：状态以页面为准，Popup 只做回读与乐观更新 */
@@ -67,15 +62,6 @@
 
   /* ---------- 基础渲染 ---------- */
 
-  function setBadge(text, tone) {
-    ui.badge.textContent = text;
-    if (tone) {
-      ui.badge.dataset.tone = tone;
-    } else {
-      delete ui.badge.dataset.tone;
-    }
-  }
-
   function setStatus(text, tone) {
     ui.status.textContent = text || '';
     if (tone === 'danger') {
@@ -83,6 +69,17 @@
     } else {
       delete ui.status.dataset.tone;
     }
+  }
+
+  function setMenuOpen(open) {
+    if (!ui.menuPanel || !ui.menuBtn) return;
+    const next = !!open;
+    ui.menuPanel.hidden = !next;
+    ui.menuBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+  }
+
+  function closeMenu() {
+    setMenuOpen(false);
   }
 
   function renderButtons() {
@@ -107,25 +104,12 @@
   function summarizeStats(state) {
     const stats = state.stats || {};
     const progress = state.progress || { done: 0, total: 0 };
-    const parts = [`已处理 ${progress.done}/${progress.total} 段`];
-
-    parts.push(`推理 ${stats.translated || 0} 段`);
-    if (stats.inplace) parts.push(`原地替换 ${stats.inplace} 处`);
-    if (stats.cacheHits) parts.push(`缓存 ${stats.cacheHits} 段`);
-    if (stats.placeholder) parts.push(`输入框提示 ${stats.placeholder} 处`);
-    if (stats.attribute) parts.push(`属性文案 ${stats.attribute} 处`);
-    if (stats.unitDetected) parts.push(`逐段识别 ${stats.unitDetected} 段`);
-    if (stats.unitDetectFallback) parts.push(`识别回退 ${stats.unitDetectFallback} 段`);
-    if (stats.skippedSameLanguage) parts.push(`已是目标语言 ${stats.skippedSameLanguage} 段`);
-    if (stats.skipped) parts.push(`跳过 ${stats.skipped} 段`);
+    const parts = [];
+    if (progress.total) parts.push(`已处理 ${progress.done}/${progress.total} 段`);
+    const visible = (stats.translated || 0) + (stats.cacheHits || 0);
+    if (visible) parts.push(`已翻译 ${visible} 段`);
     if (stats.failed) parts.push(`失败 ${stats.failed} 段`);
-    if (stats.missingModelUnits) parts.push(`缺模型 ${stats.missingModelUnits} 段`);
-    if (stats.batchFailures) parts.push(`批次失败 ${stats.batchFailures}`);
-    if (stats.applySkipped) parts.push(`未落地 ${stats.applySkipped} 段`);
-    if (stats.mergedUnits) parts.push(`合并 ${stats.mergedUnits} 段`);
-    // 视口懒加载：明确告诉用户"没翻完"是等滚动，而不是失败
     if (progress.pending) parts.push(`待滚动 ${progress.pending} 段`);
-
     return parts.join(' · ');
   }
 
@@ -133,28 +117,25 @@
     if (!state) return '';
     switch (state.status) {
       case 'running':
-        return `正在翻译 ${state.progress.done}/${state.progress.total} 段（${state.progress.chars} 字符）${
-          state.progress.pending ? `，其余 ${state.progress.pending} 段滚动到视口时继续` : ''
+        return `正在翻译 ${state.progress.done}/${state.progress.total} 段${
+          state.progress.pending ? `（待滚动 ${state.progress.pending} 段）` : ''
         }`;
       case 'done': {
-        if (state.note === 'no-units') return '没有找到可翻译的段落（可能整页都是代码或被规则跳过）';
-        if (state.note === 'same-language') return '页面内容都已是目标语言，无需翻译';
-        if (state.note === 'lazy')
-          return `首屏与导航已翻译，其余段落会在滚动到视口时自动继续 · ${summarizeStats(state)}`;
+        if (state.note === 'no-units') return '没有可翻译的内容';
+        if (state.note === 'same-language') return '页面已是目标语言';
+        if (state.note === 'lazy') return `首屏已翻译，其余内容滚动时继续 · ${summarizeStats(state)}`;
         if (state.note === 'missing-models')
-          return `部分段落因本地模型未就绪而未翻译 · ${summarizeStats(state)}`;
-        if (state.note === 'all-skipped') return `没有内容被翻译：全部段落被判为目标语言或不可翻译 · ${summarizeStats(state)}`;
-        if (state.note === 'all-failed') return `所有段落都翻译失败，请查看 Console 的 [CLT:DIAG] · ${summarizeStats(state)}`;
-        if (state.note === 'no-apply') return `译文已生成但未写入页面（节点被框架替换）· ${summarizeStats(state)}`;
-        if (state.note === 'batch-failed') return `部分批次失败，其余段落仍已处理 · ${summarizeStats(state)}`;
-        if (state.note === 'dynamic-budget')
-          return `动态内容达到本次上限，其余新增段落未处理 · ${summarizeStats(state)}`;
-        if (state.note === 'partial')
-          return `本次只处理了一部分段落，其余未处理 · ${summarizeStats(state)}`;
+          return `部分内容缺少模型未翻译 · ${summarizeStats(state)}`;
+        if (state.note === 'all-skipped') return `没有内容被翻译 · ${summarizeStats(state)}`;
+        if (state.note === 'all-failed') return `翻译失败，请查看诊断信息 · ${summarizeStats(state)}`;
+        if (state.note === 'no-apply') return `译文未写入页面 · ${summarizeStats(state)}`;
+        if (state.note === 'batch-failed') return `部分批次失败 · ${summarizeStats(state)}`;
+        if (state.note === 'dynamic-budget') return `动态内容已达上限 · ${summarizeStats(state)}`;
+        if (state.note === 'partial') return `仅处理了部分内容 · ${summarizeStats(state)}`;
         return `${summarizeStats(state)} · ${(state.stats.elapsedMs / 1000).toFixed(1)}s`;
       }
       case 'paused':
-        return `已达到页面预算：${summarizeStats(state)}，其余内容未处理`;
+        return `已达到页面预算 · ${summarizeStats(state)}`;
       case 'error':
         return state.error ? state.error.message : '翻译失败';
       default:
@@ -174,15 +155,15 @@
     ui.protect.disabled = !ctx.protectSupported || ctx.protectBusy;
 
     if (!ctx.protectSupported) {
-      ui.protectHint.textContent = '当前页面不支持脚本注入';
+      ui.protect.title = '当前页面不支持脚本注入';
     } else if (ctx.protectBusy) {
-      ui.protectHint.textContent = '正在切换…';
+      ui.protect.title = '正在切换…';
     } else if (ctx.protectEnabled && ctx.protectPartial) {
-      ui.protectHint.textContent = '已开启 · 部分 iframe 不可达，已跳过';
+      ui.protect.title = '已开启（部分 iframe 不可达）';
     } else if (ctx.protectEnabled) {
-      ui.protectHint.textContent = '已开启 · 页面跳转与按钮已临时禁用';
+      ui.protect.title = '已开启：页面跳转与按钮已临时禁用';
     } else {
-      ui.protectHint.textContent = '关闭 · 点击后临时禁用页面跳转';
+      ui.protect.title = '关闭 · 点击后临时禁用页面跳转与按钮';
     }
   }
 
@@ -195,8 +176,8 @@
     ui.missingList.textContent = '';
     ui.downloadMissing.hidden = needsActivation;
     ui.missingHint.textContent = needsActivation
-      ? '模型可能已经下载；Chrome 要求在当前页面点击一次才能启用。请点击页面右下角的提示条，翻译会自动重试。'
-      : '下载进度可在下方「偏好设置与模型管理」查看。';
+      ? '请点击页面右下角的提示条启用模型，翻译会自动重试。'
+      : '将在设置页打开下载列表。';
 
     for (const model of models) {
       const item = document.createElement('li');
@@ -260,8 +241,7 @@
   function frameSummary(frames) {
     if (!Array.isArray(frames) || frames.length <= 1) return '';
     const handled = frames.filter((item) => item && item.ok).length;
-    const skipped = frames.filter((item) => item && item.skipped).length;
-    return ` · ${handled}/${frames.length} 个帧已处理${skipped ? `，跳过 ${skipped}` : ''}`;
+    return ` · ${handled}/${frames.length} 帧`;
   }
 
   function applyState(state, frames) {
@@ -332,27 +312,8 @@
     return { ok: false, text: '系统页面或扩展页面不支持翻译' };
   }
 
-  function probeEnvironment() {
-    const hasTranslator = 'Translator' in self;
-    const hasDetector = 'LanguageDetector' in self;
-
-    if (hasTranslator && hasDetector) {
-      setBadge('API 可用', 'ok');
-      ctx.envHint = '本地引擎已就绪。';
-      ui.hint.textContent = ctx.envHint;
-      return;
-    }
-    if (hasTranslator || hasDetector) {
-      setBadge('部分可用', 'warn');
-      ctx.envHint = `Translator：${hasTranslator ? '可用' : '不可用'}；LanguageDetector：${
-        hasDetector ? '可用' : '不可用'
-      }。`;
-      ui.hint.textContent = ctx.envHint;
-      return;
-    }
-    setBadge('环境不支持', 'danger');
-    ctx.envHint = '未检测到内置 AI API。需要 Chrome 128+ 桌面版，且仅在安全上下文可用。';
-    ui.hint.textContent = ctx.envHint;
+  function environmentSupported() {
+    return 'Translator' in self;
   }
 
   function renderSourceLang() {
@@ -367,26 +328,11 @@
         : CLT.getLanguage(ctx.settings.sourceLang).label;
   }
 
-  function renderLangSupportHint() {
-    const dom = ctx.domLang;
-    if (!dom || !dom.raw) {
-      ui.hint.textContent = ctx.envHint;
-      return;
-    }
-    const suffix = dom.extensionSupported
-      ? `页面语言 ${dom.label}（${dom.raw}）已支持。`
-      : dom.apiSupported
-        ? `页面语言 ${dom.label || dom.raw}：API 支持但扩展未登记。`
-        : `页面语言 ${dom.raw} 不在内置引擎支持列表。`;
-    ui.hint.textContent = `${ctx.envHint} ${suffix}`;
-  }
-
   async function loadPageLang() {
     if (!ctx.tabId || !ctx.pageOk) return;
     const res = await send(MSG_TYPES.PAGE_LANG, { tabId: ctx.tabId });
     ctx.domLang = res.ok ? res.data : null;
     renderSourceLang();
-    renderLangSupportHint();
   }
 
   async function loadSettings() {
@@ -417,10 +363,12 @@
       const support = describePage(tab.url);
       ctx.pageOk = support.ok;
       renderButtons();
-      if (support.ok) {
-        setStatus(`${support.text} · 可翻译`);
-      } else {
+      if (!support.ok) {
         setStatus(support.text, 'danger');
+      } else if (!environmentSupported()) {
+        setStatus('当前环境不支持内置翻译 API（需要 Chrome 128+）', 'danger');
+      } else {
+        setStatus(support.text);
       }
     } catch (err) {
       ctx.pageOk = false;
@@ -543,6 +491,7 @@
 
   function openOptions(event) {
     if (event) event.preventDefault();
+    closeMenu();
     chrome.runtime.openOptionsPage();
   }
 
@@ -558,7 +507,7 @@
     ui.downloadMissing.textContent = '正在打开设置页…';
     const res = await send(MSG_TYPES.UI_DOWNLOAD_MODELS, { models });
     ui.downloadMissing.disabled = false;
-    ui.downloadMissing.textContent = '一键下载缺失模型';
+    ui.downloadMissing.textContent = '去设置页下载';
 
     if (!res.ok) {
       setStatus(res.error.message, 'danger');
@@ -570,15 +519,24 @@
   /* ---------- 启动 ---------- */
 
   async function init() {
-    ui.version.textContent = `v${chrome.runtime.getManifest().version}`;
-
     ui.translate.addEventListener('click', () => {
       onTranslate();
     });
     ui.restore.addEventListener('click', () => {
       onRestore();
     });
-    ui.optionsLink.addEventListener('click', openOptions);
+    ui.menuBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setMenuOpen(ui.menuPanel.hidden);
+    });
+    document.addEventListener('click', (event) => {
+      if (!ui.menuPanel || ui.menuPanel.hidden) return;
+      if (ui.menuPanel.contains(event.target) || ui.menuBtn.contains(event.target)) return;
+      closeMenu();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') closeMenu();
+    });
     ui.optionsBtn.addEventListener('click', openOptions);
     ui.downloadMissing.addEventListener('click', () => {
       onDownloadMissing();
@@ -597,7 +555,6 @@
       loadProtectState();
     });
 
-    probeEnvironment();
     renderButtons();
     renderMode();
     renderProtect();

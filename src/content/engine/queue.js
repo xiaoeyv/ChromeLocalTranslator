@@ -141,11 +141,13 @@
    * 与 SerialQueue 的区别：
    * - concurrency 可配置，批与批之间允许乱序完成；
    * - 单个任务失败只 reject 自己，不污染队列，也不阻塞后续任务；
-   * - 同样遵守「调用方超时/取消不改变底层任务执行」——超时后底层任务仍会跑完，
-   *   但调用方已不再等待，整页调度靠 token + controller 兜底。
+   * - 但与 SerialQueue 不同：批次是自己的调度单位，超时/取消必须**真正停下**，
+   *   否则 runBatch 会继续往调度器灌请求并写 DOM。因此 taskFactory 会收到一个
+   *   与外部 signal 联动的批次 AbortSignal，超时瞬间即 abort。
    *
-   * 注意：Chrome Translator 内部仍是串行推理，concurrency 只限制「提交给引擎的批次数」，
-   * 不是让模型真并行。默认值 3 兼顾吞吐与超时风险（见 LIMITS.PAGE_BATCH_CONCURRENCY）。
+   * 注意：Chrome Translator 内部仍是串行推理，concurrency 只限制「同时挂起的批次数」，
+   * 不是让模型真并行。整页批次默认 1（见 LIMITS.PAGE_BATCH_CONCURRENCY）：
+   * >1 只会让后面的批次"已在队列里排队却已开始计时"，更容易在真正推理前就被判超时。
    */
   class LimitedQueue {
     constructor(options) {
@@ -163,6 +165,10 @@
       this._open = true;
     }
 
+    /**
+     * @param {(signal:AbortSignal) => Promise<*>} taskFactory 批次任务；signal 在超时/取消时 abort
+     * @param {{signal?:AbortSignal, timeoutMs?: number, label?: string}} [options]
+     */
     run(taskFactory, options) {
       const opts = options || {};
       const { create } = CLT.engineErrors;
@@ -211,13 +217,30 @@
     _execute(job) {
       const { create, toEngineError } = CLT.engineErrors;
       const timeoutMs = Number.isInteger(job.opts.timeoutMs) ? job.opts.timeoutMs : this.defaultTimeoutMs;
-      const signal = job.opts.signal;
+      const external = job.opts.signal;
+      /**
+       * 批次自己的取消开关。
+       *
+       * 只 reject 调用方 Promise 是不够的：taskFactory（runBatch）还在继续循环，
+       * 会不断往调度器塞请求、改 DOM、重复累加 translated/processed，形成"僵尸批次"。
+       * 所以这里给每次执行单独建一个 AbortController，联动外部 signal，
+       * 超时瞬间 abort 并把该子 signal 传给 taskFactory，让批次自己停下来。
+       */
+      const batchController = new AbortController();
       let timer = null;
       let settled = false;
 
+      const abortBatch = () => {
+        try {
+          batchController.abort();
+        } catch (err) {
+          // 忽略
+        }
+      };
+
       const cleanup = () => {
         if (timer) clearTimeout(timer);
-        if (signal) signal.removeEventListener('abort', onAbort);
+        if (external) external.removeEventListener('abort', onExternalAbort);
       };
       const finish = (fn, value) => {
         if (settled) return;
@@ -225,15 +248,24 @@
         cleanup();
         fn(value);
       };
-      const onAbort = () => finish(job.reject, create(ERROR_CODES.CANCELLED, { queue: this.name }));
+      const onExternalAbort = () => {
+        abortBatch();
+        finish(job.reject, create(ERROR_CODES.CANCELLED, { queue: this.name }));
+      };
+
+      if (external && external.aborted) {
+        onExternalAbort();
+        return Promise.resolve();
+      }
 
       timer = setTimeout(() => {
+        abortBatch();
         finish(job.reject, create(ERROR_CODES.TIMEOUT, { queue: this.name, timeoutMs }));
       }, timeoutMs);
-      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      if (external) external.addEventListener('abort', onExternalAbort, { once: true });
 
       return Promise.resolve()
-        .then(job.taskFactory)
+        .then(() => job.taskFactory(batchController.signal))
         .then(
           (value) => finish(job.resolve, value),
           (err) => finish(job.reject, toEngineError(err, 'translate'))

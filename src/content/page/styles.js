@@ -28,6 +28,14 @@
       margin: 4px 0 0;
       padding-left: 8px;
     }
+    .clt-tr[data-clt-mode="inline"] {
+      display: inline;
+      margin: 0 0 0 0.35em;
+      padding: 0;
+      border-left: none;
+      font-size: 0.92em;
+      opacity: 0.85;
+    }
     @media (prefers-color-scheme: dark) {
       .clt-tr[data-clt="tr"] {
         border-left-color: rgba(10, 132, 255, 0.45);

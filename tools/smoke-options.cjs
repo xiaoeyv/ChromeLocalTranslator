@@ -32,8 +32,13 @@ function makeElement(id, tag) {
     dataset: {},
     children: [],
     handlers: {},
+    listeners: {},
     addEventListener(type, fn) {
+      (this.listeners[type] || (this.listeners[type] = [])).push(fn);
       this.handlers[type] = fn;
+    },
+    dispatch(type) {
+      for (const fn of this.listeners[type] || []) fn();
     },
     appendChild(child) {
       this.children.push(child);
@@ -62,24 +67,29 @@ const ids = [
   'debug', 'save-state', 'model-source', 'model-target', 'detector-status', 'btn-detector',
   'detector-note', 'pair-status', 'btn-pair', 'pair-note', 'btn-manage-languages',
   'manage-note', 'pair-progress', 'pair-progress-bar', 'engine-stats', 'cache-status',
-  'cache-note', 'cache-enabled', 'cache-max', 'btn-clear-cache', 'batch-download',
+  'cache-note', 'cache-enabled', 'cache-max', 'rate-limit-enabled', 'rate-limit-refill',
+  'rate-limit-capacity', 'btn-clear-cache', 'batch-download',
   'batch-list', 'btn-batch-download', 'batch-progress', 'batch-progress-bar', 'batch-note'
 ];
 const elements = {};
 for (const id of ids) {
   const tag = id.startsWith('btn-')
     ? 'BUTTON'
-    : id.includes('-lang') || id === 'default-mode' || id === 'cache-max'
+    : id.includes('-lang') || id === 'default-mode' || id === 'cache-max' ||
+        id === 'rate-limit-refill' || id === 'rate-limit-capacity'
       ? 'SELECT'
-      : id === 'auto-prompt' || id.includes('content') || id.includes('iframes') || id === 'debug' || id === 'cache-enabled'
+      : id === 'auto-prompt' || id.includes('content') || id.includes('iframes') ||
+          id === 'debug' || id === 'cache-enabled' || id === 'rate-limit-enabled'
         ? 'INPUT'
         : 'DIV';
   elements[id] = makeElement(id, tag);
 }
+elements['rate-limit-enabled'].type = 'checkbox';
 elements['batch-download'].hidden = true;
 elements['batch-progress'].hidden = true;
 
 const requested = 'en>zh-Hans,d,de>zh-Hans';
+const savedPayloads = [];
 const sandbox = {
   console,
   setTimeout,
@@ -107,7 +117,19 @@ const sandbox = {
     runtime: {
       getManifest: () => ({ version: '1.0.3' }),
       sendMessage: (message, cb) => {
-        const data = message.type === 'settings.get' ? { ...sandbox.CLT.DEFAULT_SETTINGS } : {};
+        let data;
+        if (message.type === 'settings.get') {
+          data = { ...sandbox.CLT.DEFAULT_SETTINGS };
+        } else if (message.type === 'settings.set') {
+          savedPayloads.push(message.payload);
+          data = {
+            settings: { ...sandbox.CLT.DEFAULT_SETTINGS, ...message.payload },
+            applied: Object.keys(message.payload || {}),
+            rejected: []
+          };
+        } else {
+          data = {};
+        }
         const response = { ok: true, data };
         if (cb) Promise.resolve().then(() => cb(response));
         return Promise.resolve(response);
@@ -230,6 +252,49 @@ vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/ui/options/options.js'), 'u
     '回滚时给出可读提示',
     elements['auto-prompt-note'].textContent.includes('未获得站点授权'),
     elements['auto-prompt-note'].textContent
+  );
+
+  /* 推理限流设置：默认回显、控件联动、保存时随表单提交 */
+  check(
+    '限流设置默认值回显到表单',
+    elements['rate-limit-enabled'].checked === true &&
+      elements['rate-limit-refill'].value === '8' &&
+      elements['rate-limit-capacity'].value === '16',
+    {
+      enabled: elements['rate-limit-enabled'].checked,
+      refill: elements['rate-limit-refill'].value,
+      capacity: elements['rate-limit-capacity'].value
+    }
+  );
+  check(
+    '限流下拉包含可选档位',
+    elements['rate-limit-refill'].children.length === sandbox.CLT.LIMITS.ENGINE_BUCKET_REFILL_OPTIONS.length &&
+      elements['rate-limit-capacity'].children.length === sandbox.CLT.LIMITS.ENGINE_BUCKET_CAPACITY_OPTIONS.length,
+    {
+      refill: elements['rate-limit-refill'].children.length,
+      capacity: elements['rate-limit-capacity'].children.length
+    }
+  );
+
+  elements['rate-limit-enabled'].checked = false;
+  elements['rate-limit-enabled'].dispatch('change');
+  check(
+    '关闭限流后速率/容量下拉禁用',
+    elements['rate-limit-refill'].disabled === true && elements['rate-limit-capacity'].disabled === true
+  );
+  elements['rate-limit-enabled'].checked = true;
+  elements['rate-limit-refill'].value = '16';
+  elements['rate-limit-capacity'].value = '32';
+  elements['rate-limit-enabled'].dispatch('change');
+  elements['rate-limit-refill'].dispatch('change');
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  const lastSaved = savedPayloads[savedPayloads.length - 1] || {};
+  check(
+    '限流设置随表单保存',
+    lastSaved.rateLimitRefill === 16 &&
+      lastSaved.rateLimitCapacity === 32 &&
+      lastSaved.rateLimitEnabled === true,
+    lastSaved
   );
 
   let failed = 0;

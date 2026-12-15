@@ -187,6 +187,11 @@ select:focus-visible {
   outline-offset: 1px;
 }
 
+select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 input[type="checkbox"] {
   appearance: none;
   position: relative;

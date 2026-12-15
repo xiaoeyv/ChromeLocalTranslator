@@ -58,6 +58,19 @@
   }
 
   /**
+   * 把 SW 随请求下发的限流设置应用到本页调度器。
+   * 内容脚本不读 storage，限流配置与其它设置一样由 SW 在 PAGE_START / 划词请求里携带。
+   */
+  function applyRateLimitSettings(payload) {
+    if (!payload || typeof CLT.engine.configure !== 'function') return;
+    const patch = {};
+    if (typeof payload.rateLimitEnabled === 'boolean') patch.rateLimitEnabled = payload.rateLimitEnabled;
+    if (Number.isInteger(payload.rateLimitRefill)) patch.rateLimitRefill = payload.rateLimitRefill;
+    if (Number.isInteger(payload.rateLimitCapacity)) patch.rateLimitCapacity = payload.rateLimitCapacity;
+    if (Object.keys(patch).length) CLT.engine.configure(patch);
+  }
+
+  /**
    * 当前选区锚点：同时保留 Range（滚动时重新定位）与初始 rect（选区已丢失时的兜底）。
    * 注意 cloneRange——右键菜单点击后页面可能改变选区，克隆的 Range 仍能给出稳定边界。
    */
@@ -219,6 +232,7 @@
    * 失败不抛异常：卡片就是错误展示位（Phase 3 会补复制与更细的交互）。
    */
   async function handleSelectionTranslate(message, sendResponse) {
+    applyRateLimitSettings(message.payload);
     const payloadText = typeof message.payload?.text === 'string' ? message.payload.text : '';
     const liveText = (window.getSelection() || '').toString();
     const text = (liveText || payloadText).trim().slice(0, LIMITS.MAX_TEXT_CHARS);
@@ -375,6 +389,7 @@
 
     await bodyReady();
     card.close();
+    applyRateLimitSettings(message.payload);
 
     const result = await pageTranslator.start({
       source: src,

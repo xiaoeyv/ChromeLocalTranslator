@@ -164,6 +164,15 @@
     /** 令牌桶：容量 16 个单位（约 4000 字符的突发），每秒补充 8 个单位（约 2000 字符/秒） */
     ENGINE_BUCKET_CAPACITY: 16,
     ENGINE_BUCKET_REFILL: 8,
+    /** Options 可选的令牌桶参数（设置页下拉选项，也是 settings 校验白名单） */
+    ENGINE_BUCKET_REFILL_OPTIONS: [2, 4, 8, 16, 32],
+    ENGINE_BUCKET_CAPACITY_OPTIONS: [4, 8, 16, 32, 64],
+    /**
+     * 排队兜底：调用方的 timeoutMs 只从**真正开始推理**算起，排队等并发槽/等令牌
+     * 不计入模型推理超时；这个上限防止底层任务卡死时调用方无限等待。
+     * 40s 推理 + 60s 排队 ≈ 100s，远大于任何一批（≤20 单元）的正常排队时间。
+     */
+    ENGINE_QUEUE_WAIT_TIMEOUT_MS: 60000,
 
     /**
      * 短句合并（仅阅读区 block/inside 单元）
@@ -184,15 +193,23 @@
     PAGE_CHUNK_CHARS: 900,
     /**
      * 页面批次：每批最多 20 个单元 / 1000 字符（先到者为准）。
-     * 批内仍按文档顺序串行；批间并发上限 3，避免几百个请求同时压进引擎队列。
-     * 注意 Chrome Translator 内部本身就是串行推理，这里的 3 只是调度上限，
-     * 不是让模型真并行——提高它只会增加排队与超时风险。
+     * 批内仍按文档顺序串行，所以一批的最坏耗时是「单元数 × 单段推理时间」。
+     *
+     * 并发与超时的配比依据（沉浸式为默认模式）：
+     * - 沉浸式 inplace 单元一条一批只能各自串行推理，1 批 = 最多 20 次推理；
+     *   短句合并只覆盖 sibling/inside，帮不到 inplace，所以必须按 20 次算最坏情况；
+     * - 本地模型单段 20~60 字通常 0.5~1.5s，长段落切块后单块上限 900 字；
+     *   取 1.5s/段 + 令牌桶补充等待，20 段 ≈ 30s，再留 50% 余量 → 45s；
+     * - 并发取 1：Chrome Translator 内部就是串行，>1 只会让后面的批次
+     *   「已在队列里排队却已开始计时」，更容易在真正推理前就被判超时；
+     *   页面批次的吞吐由调度器令牌桶与单批单元数决定，不靠批间并发。
+     * 因此：20 单元 × 1.5s × 1.5 ≈ 45s，并发 1 时批间超时互相独立、不会叠加排队。
      */
     PAGE_BATCH_MAX_NODES: 20,
     PAGE_BATCH_MAX_CHARS: 1000,
-    PAGE_BATCH_CONCURRENCY: 3,
+    PAGE_BATCH_CONCURRENCY: 1,
     /** 单批兜底时限：超时只放弃这一批，不拖垮整页 */
-    PAGE_BATCH_TIMEOUT_MS: 30000,
+    PAGE_BATCH_TIMEOUT_MS: 45000,
     /** 自动检测源语言的兜底时限（create 可能无响应） */
     PAGE_DETECT_TIMEOUT_MS: 15000,
     /**
@@ -202,8 +219,37 @@
     PAGE_DYNAMIC_MAX_UNITS: 1200,
     /** 动态内容待处理根节点队列上限（防止高频变更把队列撑爆） */
     PAGE_DYNAMIC_MAX_ROOTS: 60,
+    /**
+     * 单次动态补翻的字符窗口。
+     *
+     * 与整页预算不同，动态补翻只扫变更子树，窗口是"这一次最多读多少字"。
+     * 已经翻过的节点会被 isSkipped 提前滤掉、不占窗口，否则沉浸式下
+     * 父容器里成百上千段旧译文会把窗口吃光，末尾新追加的段落永远轮不到。
+     */
+    PAGE_DYNAMIC_MAX_CHARS: 20000,
     /** 高频追加时动态补翻的最大等待：防止 400ms 防抖被不断重置而一直延后 */
     PAGE_DYNAMIC_MAX_WAIT_MS: 1200,
+    /**
+     * 显隐切换（hidden / aria-hidden / popover / style / class）触发重扫时的容器上限。
+     * hover、动画会高频改 class/style，页面级大容器不跟着重扫，
+     * 否则每次抖动都要遍历整棵子树。
+     */
+    PAGE_VISIBILITY_MAX_CHILDREN: 80,
+    /**
+     * 异步 attachShadow 的补挂延迟：自定义元素先插入 light DOM、后建 shadowRoot 时，
+     * MutationObserver 不跨边界也收不到 attachShadow 本身，只能延迟一拍主动补挂。
+     */
+    PAGE_SHADOW_SWEEP_DELAY_MS: 250,
+    /** 延迟补挂队列上限：一次异步 attachShadow 可能新增大量自定义组件，防止遍历失控 */
+    PAGE_SHADOW_SWEEP_MAX_ROOTS: 50,
+    /**
+     * 未挂载 shadowRoot 的候选宿主复查间隔：attachShadow 不产生任何 DOM 变化，
+     * 首次扫描已存在的自定义元素或插入后很久才挂载的组件只能靠这次轻量复查发现。
+     * 只读候选宿主的 shadowRoot 属性，不是全页扫描。
+     */
+    PAGE_SHADOW_POLL_MS: 500,
+    /** 持久候选宿主上限：避免组件库一页几百个自定义元素时无界增长 */
+    PAGE_SHADOW_CANDIDATE_LIMIT: 100,
     /** 每处理多少个单元让出一次主线程 */
     PAGE_YIELD_EVERY: 6,
     /** 页内译文记忆条数上限（跨会话缓存由 IndexedDB 承担） */
@@ -357,6 +403,10 @@
     dynamicContent: true,
     cacheEnabled: true,
     cacheMaxEntries: 5000,
+    /** 推理限流（令牌桶）：Options 可调；关闭后不再按令牌桶等待 */
+    rateLimitEnabled: true,
+    rateLimitRefill: 8,
+    rateLimitCapacity: 16,
     defaultMode: 'immersive',
     /** 多帧支持默认关闭：未开启时完全保持 frame 0 的既有行为 */
     translateIframes: false,

@@ -49,6 +49,9 @@
     cacheNote: $('cache-note'),
     cacheEnabled: $('cache-enabled'),
     cacheMax: $('cache-max'),
+    rateLimitEnabled: $('rate-limit-enabled'),
+    rateLimitRefill: $('rate-limit-refill'),
+    rateLimitCapacity: $('rate-limit-capacity'),
     clearCache: $('btn-clear-cache'),
     batchPanel: $('batch-download'),
     batchList: $('batch-list'),
@@ -137,9 +140,11 @@
     const stats = CLT.engine.stats();
     const queue = stats.queue || {};
     const tokens =
-      typeof queue.tokens === 'number' && queue.capacity
-        ? ` · 令牌 ${queue.tokens}/${queue.capacity}`
-        : '';
+      queue.rateLimitEnabled === false
+        ? ' · 限流关闭'
+        : typeof queue.tokens === 'number' && queue.capacity
+          ? ` · 令牌 ${queue.tokens}/${queue.capacity}（${queue.refillPerSec}/s）`
+          : '';
     const dedupe = queue.dedupeHits ? ` · 去重 ${queue.dedupeHits}` : '';
     ui.engineStats.textContent = `engine: ${stats.poolSize} 个实例 · 队列 ${queue.pending || 0} 待处理${tokens}${dedupe} · 已创建 ${stats.created} / 已释放 ${stats.destroyed}`;
   }
@@ -251,6 +256,38 @@
       option.textContent = `${value} 条`;
       ui.cacheMax.appendChild(option);
     }
+
+    for (const value of CLT.LIMITS.ENGINE_BUCKET_REFILL_OPTIONS) {
+      const option = document.createElement('option');
+      option.value = String(value);
+      const isDefault = value === CLT.LIMITS.ENGINE_BUCKET_REFILL;
+      option.textContent = `${value} 令牌/秒（约 ${value * CLT.LIMITS.ENGINE_COST_CHARS} 字符/秒${isDefault ? '，默认' : ''}）`;
+      ui.rateLimitRefill.appendChild(option);
+    }
+
+    for (const value of CLT.LIMITS.ENGINE_BUCKET_CAPACITY_OPTIONS) {
+      const option = document.createElement('option');
+      option.value = String(value);
+      const isDefault = value === CLT.LIMITS.ENGINE_BUCKET_CAPACITY;
+      option.textContent = `${value} 令牌（约 ${value * CLT.LIMITS.ENGINE_COST_CHARS} 字符${isDefault ? '，默认' : ''}）`;
+      ui.rateLimitCapacity.appendChild(option);
+    }
+  }
+
+  function syncRateLimitControls() {
+    if (!ui.rateLimitEnabled) return;
+    const disabled = !ui.rateLimitEnabled.checked;
+    if (ui.rateLimitRefill) ui.rateLimitRefill.disabled = disabled;
+    if (ui.rateLimitCapacity) ui.rateLimitCapacity.disabled = disabled;
+  }
+
+  function applyRateLimitToEngine(settings) {
+    if (!settings || typeof CLT.engine.configure !== 'function') return;
+    CLT.engine.configure({
+      rateLimitEnabled: settings.rateLimitEnabled !== false,
+      rateLimitRefill: settings.rateLimitRefill,
+      rateLimitCapacity: settings.rateLimitCapacity
+    });
   }
 
   function applySettings(settings) {
@@ -271,6 +308,20 @@
     ui.cacheEnabled.checked = settings.cacheEnabled !== false;
     ui.cacheMax.value = String(settings.cacheMaxEntries || CLT.DEFAULT_SETTINGS.cacheMaxEntries);
 
+    ui.rateLimitEnabled.checked = settings.rateLimitEnabled !== false;
+    const refillOptions = CLT.LIMITS.ENGINE_BUCKET_REFILL_OPTIONS;
+    const capacityOptions = CLT.LIMITS.ENGINE_BUCKET_CAPACITY_OPTIONS;
+    const refillValue = Number(settings.rateLimitRefill);
+    const capacityValue = Number(settings.rateLimitCapacity);
+    ui.rateLimitRefill.value = String(
+      refillOptions.includes(refillValue) ? refillValue : CLT.DEFAULT_SETTINGS.rateLimitRefill
+    );
+    ui.rateLimitCapacity.value = String(
+      capacityOptions.includes(capacityValue) ? capacityValue : CLT.DEFAULT_SETTINGS.rateLimitCapacity
+    );
+    syncRateLimitControls();
+    applyRateLimitToEngine(settings);
+
     // 模型面板需要「具体」源语言：auto 不是一个可下载的语言对
     ui.modelTarget.value = ui.target.value;
     ui.modelSource.value =
@@ -287,6 +338,9 @@
       translateIframes: ui.translateIframes.checked,
       cacheEnabled: ui.cacheEnabled.checked,
       cacheMaxEntries: Number(ui.cacheMax.value),
+      rateLimitEnabled: ui.rateLimitEnabled.checked,
+      rateLimitRefill: Number(ui.rateLimitRefill.value),
+      rateLimitCapacity: Number(ui.rateLimitCapacity.value),
       debug: ui.debug.checked
     };
   }
@@ -302,6 +356,8 @@
       return;
     }
     ctx.settings = res.data.settings;
+    applyRateLimitToEngine(ctx.settings);
+    renderStats();
     flashSave('已保存');
   }
 
@@ -679,6 +735,12 @@
     for (const node of [ui.cacheEnabled, ui.cacheMax]) {
       node.addEventListener('change', async () => {
         await refreshCache();
+      });
+    }
+
+    if (ui.rateLimitEnabled) {
+      ui.rateLimitEnabled.addEventListener('change', () => {
+        syncRateLimitControls();
       });
     }
   }

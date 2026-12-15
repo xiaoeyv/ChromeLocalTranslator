@@ -191,7 +191,14 @@
         mode: CLT.isRenderMode(requestedMode)
           ? requestedMode
           : settings.defaultMode || CLT.DEFAULT_SETTINGS.defaultMode,
-        restart: message.payload?.restart === true
+        restart: message.payload?.restart === true,
+        rateLimitEnabled: settings.rateLimitEnabled !== false,
+        rateLimitRefill: Number.isInteger(settings.rateLimitRefill)
+          ? settings.rateLimitRefill
+          : CLT.DEFAULT_SETTINGS.rateLimitRefill,
+        rateLimitCapacity: Number.isInteger(settings.rateLimitCapacity)
+          ? settings.rateLimitCapacity
+          : CLT.DEFAULT_SETTINGS.rateLimitCapacity
       };
     } else if (message.type === MSG_TYPES.PROTECT_SET) {
       // 严格布尔：undefined 一律视为关闭，避免误开保护

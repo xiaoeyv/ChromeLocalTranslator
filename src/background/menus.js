@@ -52,7 +52,14 @@
     const request = CLT.messages.createRequest(MSG_TYPES.SELECTION_TRANSLATE, {
       text: selectedText,
       src: settings.sourceLang,
-      tgt: settings.targetLang
+      tgt: settings.targetLang,
+      rateLimitEnabled: settings.rateLimitEnabled !== false,
+      rateLimitRefill: Number.isInteger(settings.rateLimitRefill)
+        ? settings.rateLimitRefill
+        : CLT.DEFAULT_SETTINGS.rateLimitRefill,
+      rateLimitCapacity: Number.isInteger(settings.rateLimitCapacity)
+        ? settings.rateLimitCapacity
+        : CLT.DEFAULT_SETTINGS.rateLimitCapacity
     });
 
     const res = await CLT.bg.sendToTab(tab.id, request);

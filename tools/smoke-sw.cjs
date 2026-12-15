@@ -269,6 +269,73 @@ function check(name, cond, extra) {
     state.forwarded[0] && state.forwarded[0].payload.restart === true
   );
 
+  // 限流设置：PAGE_START 与右键划词都要把最新设置带给内容脚本
+  const savedBeforeRate = state.saved;
+  state.saved = {
+    ...CLT.DEFAULT_SETTINGS,
+    rateLimitEnabled: false,
+    rateLimitRefill: 16,
+    rateLimitCapacity: 32
+  };
+  state.forwarded.length = 0;
+  await dispatch(
+    CLT.messages.createRequest('page.start', { tabId: 1, src: 'en', tgt: 'zh-Hans' }),
+    EXTENSION_SENDER
+  );
+  const ratePayload = state.forwarded[0] && state.forwarded[0].payload;
+  check(
+    'page.start 透传限流设置',
+    ratePayload &&
+      ratePayload.rateLimitEnabled === false &&
+      ratePayload.rateLimitRefill === 16 &&
+      ratePayload.rateLimitCapacity === 32,
+    ratePayload
+  );
+  state.forwarded.length = 0;
+  await CLT.bg.handleMenuClick(
+    { menuItemId: CLT.MENU_IDS.TRANSLATE_SELECTION, selectionText: 'hello world' },
+    { id: 1 }
+  );
+  const selectionMsg = state.forwarded.find((item) => item.type === 'selection.translate');
+  check(
+    'selection.translate 携带限流设置',
+    !!(
+      selectionMsg &&
+      selectionMsg.payload &&
+      selectionMsg.payload.rateLimitEnabled === false &&
+      selectionMsg.payload.rateLimitRefill === 16 &&
+      selectionMsg.payload.rateLimitCapacity === 32
+    ),
+    selectionMsg && selectionMsg.payload
+  );
+  const setRateLimit = await dispatch(
+    CLT.messages.createRequest('settings.set', {
+      rateLimitEnabled: true,
+      rateLimitRefill: 32,
+      rateLimitCapacity: 64
+    }),
+    EXTENSION_SENDER
+  );
+  check(
+    '限流设置可通过校验并持久化',
+    setRateLimit.ok &&
+      setRateLimit.data.settings.rateLimitEnabled === true &&
+      setRateLimit.data.settings.rateLimitRefill === 32 &&
+      setRateLimit.data.settings.rateLimitCapacity === 64 &&
+      setRateLimit.data.rejected.length === 0,
+    setRateLimit.data
+  );
+  const badRateLimit = await dispatch(
+    CLT.messages.createRequest('settings.set', { rateLimitRefill: 7, rateLimitCapacity: 3 }),
+    EXTENSION_SENDER
+  );
+  check(
+    '非法限流档位被校验拒绝',
+    badRateLimit.ok && badRateLimit.data.rejected.length === 2,
+    badRateLimit.data
+  );
+  state.saved = savedBeforeRate;
+
   const startFromCs = await dispatch(
     CLT.messages.createRequest('page.start', { tabId: 1, src: 'auto', tgt: 'zh-Hans' }),
     CONTENT_SENDER

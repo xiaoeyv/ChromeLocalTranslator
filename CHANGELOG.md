@@ -4,7 +4,62 @@
 
 ## [Unreleased]
 
-（暂无）
+### Added
+
+- Popup 精简：主界面只保留「翻译当前页面 / 恢复原文」两个按钮与状态行；语言对、展示模式、划词保护开关和「偏好设置与模型管理」入口统一收进右上角三点菜单，原来的独立设置齿轮按钮合并进菜单避免重复入口；移除环境检测卡片、页脚版本号与冗长统计明细，缺失模型卡片仍按需显示。宽度由 320px 收窄到 300px，收起时高度约 140px，不再遮挡页面视野。
+- Options「推理限流」设置：可开关令牌桶限流、调整每秒补充令牌（2–32，1 令牌约 250 字符）与令牌桶容量（4–64）。设置保存后经 SW 随 `page.start` / 右键划词请求下发到内容脚本，调度器支持运行时 `configure()`：容量调小会截断排队任务 cost 避免死等、修改速率会立即重排等待中的任务、关闭限流后后台任务不再等令牌（划词始终最高优先级）。Options 统计栏同时显示当前令牌、补充速率或限流关闭状态。
+
+本轮修两条链路：一是「动态新增/变更内容」——页面用框架改写文字、改属性、往已翻译容器里
+追加内容时，旧实现经常既不补翻、也不清理过期译文，表现为「新内容永远是英文」或
+「翻译过的段落被改回原文后再也不翻」；二是「推理调度与批次队列」——批次超时后仍继续
+推理的僵尸批次、取消队头任务后后续小任务白等、已中止任务仍参与同文去重、用户划词被
+后台令牌桶卡住等问题。
+
+### Fixed
+
+- `characterData` 只认「写回原文」一种情况：框架把已翻译的文本节点整段换成新文字时，旧快照仍在 `replacedTexts` 里，新内容既不会被翻译、`restore()` 也不会还原。现在只要新值既不等于原文也不等于译文，就清掉旧快照并把父元素（Shadow DOM 则用宿主）登记为动态根。
+- `attributes` 同理：可翻译属性被写成新值（或新增属性）时清掉旧记录并重翻，不再因为「这条属性有快照」而被直接过滤。
+- 双语模式下已打 `data-clt-state` 的块，自身文字被整块改写时不再被当成「已翻译」跳过：现在按块记录原文快照（`blockTexts`），内容一变就删掉旧 `.clt-tr`、清状态标记再重翻。
+- 沉浸式下对父容器重扫时，已翻译的文本节点不再占用 `maxChars` 窗口（收集阶段用 `isSkipped` 提前滤掉），末尾新追加的段落不会再被前面成百上千段旧译文挤出预算。
+- `translateDynamic()` 增加并发锁：并发触发只执行一路，不再重复推进 `dynamicUnits`/`total`/`processed`；与 `flushLazyQueue()` 互不抢占引擎，任意一方结束时都会唤醒另一方。
+- 动态补翻结束（含异常退出）时补一次 `flushWrites()`：不足 10 条的动态译文也会落进跨会话缓存；遇到致命错误改为 `fail()` 并断开观察器，不再静默吞掉。
+- `no-units` / `same-language` 早退也注入译文样式；页面随后渲染出正文时，自动模式会补做一次 `detector.resolveSource()` 并回填页面源语言，不再把整批新内容当「已是目标语言」跳过。
+- 动态预算只对真正产出译文（推理或缓存命中）的单元计数，失败/缺模型/未落地的单元不再消耗配额。
+- 动态根队列超限（`PAGE_DYNAMIC_MAX_ROOTS`）时改为合并到最近公共祖先，不再 `splice` 丢弃最早到达的节点。
+- 动态内容里新建的开放 `shadowRoot` 会自动补挂 MutationObserver（`WeakSet` 去重）。
+- 帧调度下译文在 rAF 前先打内存标记（`pendingApply`），避免同一元素在写入落盘前被重复收集；后台标签页 rAF 被挂起时，`FrameWriter` 改用 0ms 定时器继续推进，写入不再永久停滞。
+- `LimitedQueue` 单批超时/外部取消时新建子 `AbortController` 并 `abort()`，把该 signal 传给 `taskFactory`；`runBatch` 及其 `translateUnit` / `translateGroup` / `translateText` 逐层检查，超时批次不再继续推理、写 DOM 或重复累加 `translated` / `processed`（消除 `processed > total` 的僵尸批次）。
+- 调度器 `detach()` 取消排队中的队头大任务后立即 `bump()` 重算令牌与 `waitTimer`，后面已够令牌的小任务不再白等旧定时器。
+- 已 `abort` 的在途任务立刻移出 `inFlight`，新到的同文请求不会再附着到它上面；`settle()` 删除共享表时也做身份校验，避免误删同键的新任务。
+- `user` 优先级（划词）不再被后台整页翻译耗尽的令牌桶卡住：有空闲并发槽时允许预支（仍扣令牌、仍占槽），`visible` / `background` 的限速语义不变。
+- 调用方超时改为从**真正开始推理**起算（排队等槽/等令牌不计入 `timeoutMs`），另加 `ENGINE_QUEUE_WAIT_TIMEOUT_MS` 总体兜底，排在长任务后面的批次不再「还没开始就超时」。
+- 令牌桶改用 `performance.now()` 单调时钟，时钟回拨时重置基准，不再冻结。
+- 短文本（< 250 字符）按比例折算负载单位（下限 0.2），沉浸式整页不再每条短文本都扣 1 个整单位，吞吐不再被压死在 8 条/秒。
+- 整页批次配比改为「20 单元 / 1000 字符，批间并发 1，单批 45s」，与引擎串行推理和沉浸式单批最多 20 次推理的最坏耗时对齐。
+
+### 懒加载卡片识别与翻译遗漏（电商信息流）
+
+- 收集规则层不再用 `data-clt-state` 剪掉整棵子树：`shouldSkipAttributes` / `hasBlockedAncestor` 只把 `data-clt`（我们插入的译文节点）当硬跳过，`data-clt-state` 只是原文块的状态标记。已翻卡片内部追加的节点、被框架改写的文字都能收集到；是否重复翻译改由 `isSkipped`（`isUnitHandled` / `staleBlockOwner` / `blockTexts`）逐单元判定，整页收集时另用 `isForeignTranslatedBlock` 跳过上一次注入残留的已翻块。`runDynamicPass` 也不再临时摘掉根的标记，避免同一容器被反复重翻。
+- `MutationObserver` 额外监听 `hidden` / `aria-hidden` / `popover` / `style` / `class`：折叠规格、Tab、抽屉、骨架屏这类「只切显隐、不增删节点」的懒加载内容现在会触发动态补翻。判定只在元素当前可见、确有内容、且直接子元素数量不超过 `PAGE_VISIBILITY_MAX_CHILDREN` 时登记变更根，已翻且文字未变的块不再重扫，hover 改类名不会引起整棵遍历。
+- 懒加载待翻单元不再吞掉动态更新：同一元素只有一个单元且模式不变时，`text` / `node` / `nodes` / `runNodes` / `groupParts` / `lead` / `trail` / `nodeIndex` 一起同步；多单元冲突、模式变化（如 `inplace` → `inplace-run`）或已进批时，精确摘掉旧单元并同步 `lazyWaiting` / `lazyQueued`，交回本轮动态补翻处理。
+- `inplace-run` 部分节点已翻、又追加新文本节点时不再整组跳过：只对尚未落地的片段走逐节点原地补翻，已翻片段保持不动。
+- 动态补翻单轮字符窗口截断时，未收完的根会留回队列：目标语言跳过单元会记录跳过快照不再占窗口，确有译文落地或跳过进展时继续收集；仅发生懒加载分流时等懒加载完成后再接手，避免超预算容器死循环。
+- 动态补翻新增的单元较多时按视口分流：屏内与页眉/导航预热单元立即翻译，屏外卡片挂回 `IntersectionObserver` 等滚动再翻；动态落盘复用 `makeBatches` + `planMergeGroups`（短句合并），信息流页面吞吐更高且不长时间占住 `dynamicRunning`。
+- `peers` 之外的直接子元素（`display:contents` 包装层、非 `LI` 的说明项、横向容器里的非块级项）不再被整组逻辑吞掉，继续按原有规则下钻。
+- 动态源语言解析优先采信 `<html lang>`（检测模型未就绪或短商品标题置信度低时不再停在 `auto`）；直挂 `ShadowRoot` 的文本节点经 `parentNode.host` 定位；自定义元素异步 `attachShadow` 时延迟补挂监听并把宿主登记为变更根，包装子树内的嵌套自定义元素会一并入队。
+- 已翻双语块内部的文本改写/子元素追加会提升到块级统一重翻，先清理过期 `.clt-tr` 再收集新内容，不再被 `translatedBlockOwnerOf` 当成已处理跳过。
+- 动态分流到懒加载的单元计入 `PAGE_DYNAMIC_MAX_UNITS` 预留并只在真正落地时计费；合并组按实际落地增量记账；沉浸式与动态补翻记录文本快照（`settledTexts`），hover/class/style 抖动不再反复登记已翻块。
+- `commonAncestorOf` 按组合树回溯并跨 `ShadowRoot` 退回宿主；懒加载待翻单元同步时按 `attr` 匹配并复制，`title` / `aria-label` 等多属性不会互相覆盖。
+- 已翻文本/属性快照在重新入队时校验当前值：节点离屏期间被框架改写后再插回 DOM（MutationObserver 收不到）也会丢弃旧快照并重新翻译，不再被 `replacedTexts` / `attributeTexts` 误判为已处理。
+- 修复页面在 `<html translate="no">` / `<body translate="no">` 上声明页面级不翻译时动态补翻被整批阻断的问题（Tokopedia 的 `<html lang="id" translate="no">` 即属此类）：全页扫描曾靠文本兜底 `collectTextFallback` 意外绕过了文档根标记，因此表现为「首屏能翻、动态新增不翻、再点一次翻译又全翻」。现在 `translate="no"` / `.notranslate` 写在文档根时不再阻断用户主动触发的整页与动态翻译；普通后代元素上的同名标记仍按原语义跳过。
+- 页面骨架先出现、数据返回后才 `attachShadow` 的自定义元素（首次扫描时已存在，或插入后超过一拍延迟队列才挂载的组件）此前完全收不到内部变更：现在会把尚未挂载 `shadowRoot` 的候选宿主登记进持久候选表，通过 `customElements.whenDefined`、观察器回调与仅读取候选宿主 `shadowRoot` 的轻量复查补挂监听，并把宿主登记为变更根补翻已渲染内容（诊断 `shadow-adopt`）。观察根提升到 `documentElement` 以覆盖 `<body>` 整体替换，记录 `head` 内节点变更会被忽略；ShadowRoot 直挂文本节点也能被收集并原地替换。
+- `hidden` / `aria-hidden` / `popover` 这类语义化显隐切换不再受 `PAGE_VISIBILITY_MAX_CHILDREN` 限制，大列表/规格面板展开后仍会触发动态补翻；`class` / `style` 的 hover 抖动仍保留上限。
+
+### 双语对照全局统一
+
+- 双语对照模式下不再有部分区域走沉浸式原地替换：控件区（导航、菜单、按钮、面包屑）、短标签、全短表格行、叶子 `span`/`a`、块容器直接文本、ShadowRoot 直挂文本与兜底收集现在都保留原文并插入译文。阅读区/单元格/叶子元素插块级或内部译文（`sibling` / `inside`），没有独立块级宿主的文本节点插行内译文节点（新增 `inline` 模式，`<span class="clt-tr" data-clt-mode="inline">`，样式为 `display: inline` 紧贴原文）。
+- 新增双语行内译文快照 `inlineTranslations`：支持动态去重与预算跳过（`isUnitHandled` / `markUnitSkipped`）、框架改写原文时清理过期译文并重翻、观察器删除行内译文后重新入队补回、`restore()` 统一移除并统计节点；诊断与统计新增 `inline` 计数，`inplace` 只会出现在沉浸式。
+- 混合语言的整句片段与同语言块内的外语内联文本，在双语模式下同样走行内双语插入而不是覆盖原文；沉浸式路径（`emitInPlaceBlock` / `inplace-run` / `inplace-group` / 控件区原地替换）保持不变。
 
 ## [1.1.0] — 2026-12-11
 

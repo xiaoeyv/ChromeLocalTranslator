@@ -35,10 +35,9 @@
 }
 
 body {
-  width: 320px;
-  min-height: 240px;
+  width: 300px;
   margin: 0;
-  padding: 14px;
+  padding: 12px;
   background: var(--surface);
   color: var(--text-primary);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
@@ -52,7 +51,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
 .brand {
@@ -70,27 +69,17 @@ body {
 }
 
 .brand-name {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: -0.01em;
-}
-
-.pill {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--fill-secondary);
-  color: var(--text-secondary);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
 }
 
 .icon-btn {
   appearance: none;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-control);
@@ -105,8 +94,8 @@ body {
 }
 
 .card {
-  padding: 12px;
-  margin-bottom: 10px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--card-fill);
@@ -120,7 +109,7 @@ body {
 }
 
 .label {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -160,12 +149,12 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
 .pair-lang {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -174,10 +163,41 @@ body {
   font-size: 12px;
 }
 
+.menu-panel {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--card-fill);
+}
+
+.menu-panel .pair {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.menu-panel .pair + .menu-row {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
 .mode-switch {
   display: flex;
+  flex: none;
+  width: 144px;
   gap: 2px;
-  margin-bottom: 10px;
   padding: 2px;
   border-radius: var(--radius-control);
   background: var(--fill-secondary);
@@ -185,7 +205,7 @@ body {
 
 .mode-btn {
   flex: 1;
-  padding: 5px 0;
+  padding: 4px 0;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -212,25 +232,30 @@ body {
   outline-offset: 1px;
 }
 
-.protect-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
+.menu-item {
+  appearance: none;
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 7px 8px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
 }
 
-.protect-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
+.menu-item:hover {
+  background: var(--fill-secondary);
 }
 
-.protect-copy .hint {
-  margin: 0;
+.menu-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .switch {
@@ -278,22 +303,32 @@ body {
   outline-offset: 2px;
 }
 
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
 .btn {
   appearance: none;
   display: block;
   width: 100%;
-  padding: 8px 12px;
+  padding: 7px 10px;
   border: none;
   border-radius: var(--radius-control);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms ease, opacity 120ms ease;
 }
 
-.btn + .btn {
-  margin-top: 8px;
+.actions .btn {
+  width: auto;
+}
+
+.actions .btn-primary {
+  flex: 1;
 }
 
 .btn:focus-visible {
@@ -326,7 +361,7 @@ body {
 
 .status {
   min-height: 16px;
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   color: var(--text-secondary);
   font-size: 11px;
   line-height: 1.45;
@@ -346,7 +381,7 @@ body {
 }
 
 .missing-list {
-  margin: 8px 0 10px;
+  margin: 6px 0 8px;
   padding-left: 18px;
   color: var(--text-primary);
   font-size: 12px;
@@ -356,31 +391,6 @@ body {
 
 .missing-list li + li {
   margin-top: 2px;
-}
-
-.footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
-.footer a {
-  color: var(--text-secondary);
-  font-size: 11px;
-  text-decoration: none;
-}
-
-.footer a:hover {
-  color: var(--accent);
-}
-
-.version {
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-reduced-motion: reduce) {

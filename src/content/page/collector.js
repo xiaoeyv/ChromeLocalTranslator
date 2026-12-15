@@ -7,10 +7,12 @@
  *    以块级元素为单位整段送翻，译文作为**新节点**插入，原文一字不改。
  *    好处是保留链接与强调语境，且恢复原文只是删除节点。
  *
- * 2. `inplace` —— 控件区（导航、菜单、按钮、面包屑、短标签）
- *    以**文本节点**为单位，译文直接写回 `node.nodeValue`。
- *    这些位置几乎都是横向排布且带事件监听，插入块级节点必然挤乱布局；
- *    替换文本节点既不动 `<a>`/`<button>`/图标，也不影响事件绑定。
+ * 2. `inline` / `inplace` —— 控件区（导航、菜单、按钮、面包屑、短标签）、
+ *    块容器直接文本、ShadowRoot 直挂文本等以**文本节点**为单位的位置。
+ *    双语模式下产出 `inline`（原文文本节点不动，译文插在其后），
+ *    沉浸式模式下产出 `inplace`（译文直接写回 `node.nodeValue`）。
+ *    这些位置几乎都是横向排布且带事件监听，插入块级兄弟节点会挤乱布局；
+ *    不修改 `<a>`/`<button>`/图标，也不影响事件绑定。
  *
  * 3. `placeholder` —— `<input>` / `<textarea>` 的 `placeholder` 属性
  *    只改属性，不碰 value、事件或结构；密码框与格式模板直接跳过。
@@ -66,10 +68,10 @@
     return true;
   }
 
-  function makeBlockUnit(element, text, styleCache) {
+  function makeBlockUnit(element, text, styleCache, forceInside) {
     return {
       id: nextId(),
-      mode: rules.insertModeFor(element, styleCache),
+      mode: forceInside ? 'inside' : rules.insertModeFor(element, styleCache),
       el: element,
       text,
       chars: text.length
@@ -90,6 +92,27 @@
       mode: 'inplace',
       node,
       el: node.parentElement || null,
+      nodeIndex: nodeIndexOf(node),
+      lead: (raw.match(/^\s*/) || [''])[0],
+      trail: (raw.match(/\s*$/) || [''])[0],
+      text,
+      chars: text.length
+    };
+  }
+
+  /**
+   * 双语「行内插译文」单元：原文文本节点保持不动，译文节点插在它后面。
+   * 用于控件区文字、与块级后代混排的直接文本、ShadowRoot 直挂文本等
+   * 没有独立块级宿主、但双语模式也必须保留原文的位置。
+   */
+  function makeInlineUnit(node, text) {
+    const raw = node && typeof node.nodeValue === 'string' ? node.nodeValue : '';
+    const parent = node && node.parentNode;
+    return {
+      id: nextId(),
+      mode: 'inline',
+      node,
+      el: node.parentElement || (parent && parent.nodeType === 11 ? parent.host || null : null),
       nodeIndex: nodeIndexOf(node),
       lead: (raw.match(/^\s*/) || [''])[0],
       trail: (raw.match(/\s*$/) || [''])[0],
@@ -252,14 +275,18 @@
     return out;
   }
 
-  /** 在子树内逐个文本节点收集（控件区 / 复杂段落的原地替换） */
-  function collectInPlace(root, push) {
+  /**
+   * 在子树内逐个文本节点收集（控件区 / 复杂段落）。
+   * 双语模式下产出 inline 单元（保留原文、在文本节点后插译文），
+   * 沉浸式模式下才产出原地替换的 inplace 单元。
+   */
+  function collectInPlace(root, push, bilingual) {
     for (const node of textNodesOf(root)) {
       const text = rules.normalizeText(node.nodeValue || '');
       // classifyText 会顺手过滤纯符号（图标占位）、纯数字、URL 这类"无有效字母"文本
       if (!text) continue;
       if (rules.classifyText(text, { minChars: 2 }) !== null) continue;
-      push(makeInPlaceUnit(node, text));
+      push(bilingual ? makeInlineUnit(node, text) : makeInPlaceUnit(node, text));
     }
   }
 
@@ -270,7 +297,7 @@
    * 横向 flex 行里的裸文本），isTextBlock 为 false，递归又只走 element.children，
    * 这些文本节点没有任何入口。这里按原地替换收集：不新增节点，布局安全。
    */
-  function collectDirectText(element, push) {
+  function collectDirectText(element, push, bilingual) {
     const nodes = element.childNodes || [];
     for (let i = 0; i < nodes.length; i += 1) {
       const node = nodes[i];
@@ -278,7 +305,7 @@
       const text = rules.normalizeText(node.nodeValue || '');
       if (!text) continue;
       if (rules.classifyText(text, { minChars: 2 }) !== null) continue;
-      push(makeInPlaceUnit(node, text));
+      push(bilingual ? makeInlineUnit(node, text) : makeInPlaceUnit(node, text));
     }
   }
 
@@ -466,26 +493,15 @@
       complex.push(peer);
     }
 
-    // 沉浸式下阅读区本来就是"全部原地替换"，不存在混搭问题，
-    // 因此不再受 forceBlock / 复杂项影响（复杂项也会被递归成原地替换）
-    const blocked = immersive ? false : forceBlock || complex.length > 0;
-    const mode = blocked
-      ? 'block'
-      : immersive
-        ? 'inplace'
-        : rules.electGroupMode({
-            hasControl: simple.some(
-              (item) => item.control || rules.isShortLabelRegion(item.el, item.text)
-            ),
-            texts: simple.map((item) => item.text)
-          });
+    // 沉浸式：整组原地替换，不存在混搭问题；
+    // 双语对照：全局统一为双语呈现——普通项插译文块，控件项插行内译文，绝不原地替换原文。
+    const mode = immersive ? 'inplace' : 'block';
 
     for (const item of simple) {
       // 同级项没有经过 visit，属性要在这里补收
       collectAttributes(item.el, push);
       collectDescendantAttributes(item.el, push);
-      // 控件项始终原地替换：往导航/按钮里塞块级节点本来就是错的
-      if (item.control) collectInPlace(item.el, push);
+      if (item.control) collectInPlace(item.el, push, !immersive);
       else if (mode === 'inplace') emitInPlaceBlock(item.el, item.text, push);
       else push(makeBlockUnit(item.el, item.text, styleCache));
     }
@@ -496,7 +512,11 @@
 
   /**
    * @param {Element} root 从该元素开始（包含自身）
-   * @param {{maxUnits?:number, maxChars?:number}} [options]
+   * @param {{maxUnits?:number, maxChars?:number, mode?:string,
+   *          isSkipped?:(unit:Object)=>boolean}} [options]
+   *   isSkipped：动态补翻专用。返回 true 的单元（已经翻过的节点/属性）直接丢弃，
+   *   **不计入 maxUnits / maxChars 预算**——否则沉浸式下重扫父容器时，
+   *   前面几百段旧译文会把窗口占满，末尾的新段落永远收集不到。
    * @returns {{units:Array, chars:number, truncated:boolean}}
    */
   function collect(root, options) {
@@ -505,16 +525,22 @@
     const maxChars = Number.isInteger(opts.maxChars) ? opts.maxChars : LIMITS.PAGE_MAX_CHARS;
     // 'bilingual'：阅读区插译文；'immersive'：阅读区就地替换文本
     const immersive = opts.mode === 'immersive';
+    const isSkipped = typeof opts.isSkipped === 'function' ? opts.isSkipped : null;
 
     const units = [];
     let chars = 0;
     let truncated = false;
-    const skips = { blockedAncestor: 0, hidden: 0, noText: 0, budget: 0 };
+    const skips = { blockedAncestor: 0, hidden: 0, noText: 0, budget: 0, handled: 0 };
     /** 单次收集复用同一份计算样式：getComputedStyle 不应该对同一节点反复调用 */
     const styleCache = rules.createStyleCache();
 
     const push = (unit) => {
       if (truncated) return;
+      // 已处理过的单元：不占预算，也不进结果（动态补翻只关心真正的新内容）
+      if (isSkipped && isSkipped(unit)) {
+        skips.handled += 1;
+        return;
+      }
       if (chars + unit.chars > maxChars) {
         truncated = true;
         skips.budget += 1;
@@ -580,20 +606,31 @@
       // 图标按钮、图片、表单控件唯一的可读文案在属性里，与正文一起收
       collectAttributes(element, push);
 
-      // 控件/导航优先：整体进入原地替换模式，不再做块级判断
-      // （控件区不受 forceBlock 影响：往导航/按钮里塞块级节点本来就会破版）
+      // 控件/导航区域：双语模式也保留原文（行内插译文），沉浸式才原地替换
       if (rules.isControlRegion(element)) {
         collectDescendantAttributes(element, push);
-        collectInPlace(element, push);
+        collectInPlace(element, push, !immersive);
         return;
       }
 
-      // 表格一行 / 一个列表 / 卡片行：先整组统一模式，避免同一行里两种策略并存
+      // 表格一行 / 一个列表 / 卡片行：整组统一模式，避免同一行里两种策略并存
       const peers = peerElementsOf(element, styleCache);
       if (peers) {
         // 整组只处理同级项，容器自身的裸文本（flex 行里的 "Total" 等）也要收
-        collectDirectText(element, push);
+        collectDirectText(element, push, !immersive);
         emitGroup(peers, push, visit, !!forceBlock, immersive, styleCache);
+        // 同级项之外的直接子元素（display:contents 包装层、非 LI 的说明项、
+        // 横向容器里的图标/空占位、不满足 isBlockLike||isControlRegion 的卡片）
+        // 旧实现直接 return，导致这些子树里的正文完全没有任何入口。
+        // 只跳过已作为 peers 处理过的子元素，其余继续按原有规则下钻。
+        const handled = new Set(peers);
+        const remaining = element.children;
+        for (let i = 0; i < remaining.length; i += 1) {
+          if (truncated) return;
+          const child = remaining[i];
+          if (handled.has(child)) continue;
+          visit(child, !!forceBlock && !immersive);
+        }
         return;
       }
 
@@ -604,10 +641,7 @@
           emitInPlaceBlock(element, text, push);
           return;
         }
-        if (!forceBlock && rules.isShortLabelRegion(element, text)) {
-          emitInPlaceBlock(element, text, push);
-          return;
-        }
+        // 双语模式：短标签/面包屑/列表项等同样插译文，保留原文，不再走原地替换
         push(makeBlockUnit(element, text, styleCache));
         return;
       }
@@ -623,22 +657,28 @@
       // 递归到 <a> 时它的父级是普通 inline span 又会通过 —— 结果就只翻了人名、漏了单位。
       // 原地替换只改 textNode.nodeValue，不新增 flex item，父级布局从来不是拒绝理由。
       if (
+        !rules.isPageRootElement(element) &&
         !rules.isBlockLike(element, styleCache) &&
         !rules.isHorizontalContainer(element, styleCache) &&
         typeof element.querySelector === 'function' &&
         !element.querySelector(rules.BLOCK_DESC_SELECTOR) &&
         !rules.hasBlockLikeDescendant(element, styleCache)
       ) {
-        const leafText = rules.normalizeText(rules.textOfBlock(element));
+        const leafText = rules.normalizeText(rules.textOfBlock(element), { preserveNewlines: true });
         if (leafText && rules.classifyText(leafText, { minChars: 2 }) === null) {
           collectDescendantAttributes(element, push);
-          collectInPlace(element, push);
+          if (immersive) {
+            collectInPlace(element, push, false);
+          } else {
+            // 叶子元素（span/a/strong…）没有块级宿主：译文插到元素内部末尾，保留原文
+            push(makeBlockUnit(element, leafText, styleCache, true));
+          }
           return;
         }
       }
 
       // 容器自身的直接文本：递归 children 之前先收，避免 <div>说明<p>…</p></div> 丢正文
-      collectDirectText(element, push);
+      collectDirectText(element, push, !immersive);
 
       const children = element.children;
       for (let i = 0; i < children.length; i += 1) {
@@ -646,12 +686,22 @@
         visit(children[i], forceBlock);
       }
 
-      // Shadow DOM：宿主自身可能只是组件壳，正文在 shadowRoot 里
+      // Shadow DOM：宿主自身可能只是组件壳，正文在 shadowRoot 里。
+      // 用 childNodes 遍历而不是 children：直挂在 shadowRoot 下的文本节点没有元素包裹，
+      // 只走 children 会整段丢掉。
       if (element.shadowRoot && !truncated) {
-        const shadowChildren = element.shadowRoot.children || [];
+        const shadowChildren = element.shadowRoot.childNodes || element.shadowRoot.children || [];
         for (let i = 0; i < shadowChildren.length; i += 1) {
           if (truncated) return;
-          visit(shadowChildren[i], forceBlock);
+          const child = shadowChildren[i];
+          if (child && child.nodeType === 3) {
+            const text = rules.normalizeText(child.nodeValue || '');
+            if (text && rules.classifyText(text, { minChars: 2 }) === null) {
+              push(immersive ? makeInPlaceUnit(child, text) : makeInlineUnit(child, text));
+            }
+            continue;
+          }
+          visit(child, forceBlock);
         }
       }
     };
@@ -674,6 +724,7 @@
     let chars = 0;
     let truncated = false;
 
+    const immersive = opts.mode === 'immersive';
     for (const node of textNodesOf(root)) {
       if (truncated) break;
       const text = rules.normalizeText(node.nodeValue || '');
@@ -682,7 +733,7 @@
         truncated = true;
         break;
       }
-      units.push(makeInPlaceUnit(node, text));
+      units.push(immersive ? makeInPlaceUnit(node, text) : makeInlineUnit(node, text));
       chars += text.length;
       if (units.length >= maxUnits) {
         truncated = true;

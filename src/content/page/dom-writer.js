@@ -8,8 +8,10 @@
  * 这里把写入拆成"任务"放进队列，用 requestAnimationFrame 按每帧时间预算
  * （默认 10ms）分片执行；预算用完就等下一帧，而不是把这一帧继续占满。
  *
- * 关键降级：没有 requestAnimationFrame（Node 测试桩、非常老的内核）时
- * 同步直写，行为与改造前完全一致——测试与兼容性都不依赖帧调度。
+ * 关键降级：没有 requestAnimationFrame（Node 测试桩、非常老的内核）时同步直写，
+ * 行为与改造前完全一致——测试与兼容性都不依赖帧调度。
+ * 后台标签页（`document.hidden`）里 rAF 会被浏览器挂起，此时改用 0ms 定时器推进队列，
+ * 否则切到别的标签页期间译文会一直停在队列里不落盘。
  */
 (function () {
   'use strict';
@@ -34,6 +36,18 @@
     };
   }
 
+  /**
+   * 后台标签页里 requestAnimationFrame 会被浏览器挂起（可能几分钟才回调一次）。
+   * 此时必须换一条推进路径，否则切走再切回来之前，译文一直停在队列里没落盘。
+   */
+  function framesSuspended() {
+    return typeof document !== 'undefined' && !!document && document.hidden === true;
+  }
+
+  function hasTimers() {
+    return typeof globalThis.setTimeout === 'function';
+  }
+
   class FrameWriter {
     /**
      * @param {{budgetMs?:number, now?:() => number, name?:string}} [options]
@@ -45,6 +59,8 @@
       this.clock = typeof opts.now === 'function' ? opts.now : defaultNow;
       this.queue = [];
       this.handle = null;
+      /** handle 是 setTimeout 句柄（后台标签页 / 无 rAF 降级），取消时要用 clearTimeout */
+      this.timerHandle = false;
       this.writes = 0;
       this.frames = 0;
       this.dropped = 0;
@@ -66,17 +82,33 @@
       this.schedule();
     }
 
+    /** 这一帧是否还能按预算分片（有帧或有定时器都可以，纯同步环境不行） */
+    canSlice() {
+      if (frameApi() && !framesSuspended()) return true;
+      return hasTimers();
+    }
+
     schedule() {
       if (this.handle !== null) return;
       const api = frameApi();
-      if (!api) {
-        this.flush();
+      if (api && !framesSuspended()) {
+        this.timerHandle = false;
+        this.handle = api.request(() => {
+          this.handle = null;
+          this.flush();
+        });
         return;
       }
-      this.handle = api.request(() => {
-        this.handle = null;
-        this.flush();
-      });
+      // 后台标签页（rAF 被挂起）或没有 rAF：用 0ms 定时器继续推进，绝不让写入永远卡住
+      if (hasTimers()) {
+        this.timerHandle = true;
+        this.handle = setTimeout(() => {
+          this.handle = null;
+          this.flush();
+        }, 0);
+        return;
+      }
+      this.flush();
     }
 
     /** 执行到预算用完为止；剩余任务留到下一帧 */
@@ -95,7 +127,7 @@
         }
         runs += 1;
 
-        if (frameApi() && this.clock() - start >= this.budgetMs && this.queue.length) {
+        if (this.canSlice() && this.clock() - start >= this.budgetMs && this.queue.length) {
           this.schedule();
           break;
         }
@@ -132,10 +164,17 @@
       const dropped = this.queue.length;
       this.queue.length = 0;
       if (this.handle !== null) {
-        const api = frameApi();
-        if (api && api.cancel) api.cancel(this.handle);
+        if (this.timerHandle) {
+          if (hasTimers() && typeof globalThis.clearTimeout === 'function') {
+            globalThis.clearTimeout(this.handle);
+          }
+        } else {
+          const api = frameApi();
+          if (api && api.cancel) api.cancel(this.handle);
+        }
         this.handle = null;
       }
+      this.timerHandle = false;
       this.dropped += dropped;
       return dropped;
     }

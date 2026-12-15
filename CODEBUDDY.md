@@ -60,7 +60,7 @@
 
 ### 整页翻译
 
-`collector.js` 收集文本节点、块单元与 `title`/`alt`/`placeholder`/`aria-*` 属性单元；`dom-rules.js` 负责硬跳过、控件区判定、短标签判定与布局启发式；`page-translator.js` 调度分批队列（每批 ≤20 单元 / ≤1000 字符，批间并发 3，单批 30s 超时），用 Map/WeakMap 保存原文快照，支持双语插入与沉浸式原地替换、`MutationObserver` 动态补翻和 SPA 重写后的原文贴回，并能完整 `restore()`。阅读块内多个文本节点会用私有区占位符串成整句（`inplace-run`，对齐 Google 桌面翻译的 compound 拆分），译文按标记切回原文本节点，`<a>`/`<strong>`/`<br>` 原位保留；占位符损坏时自动退回逐节点翻译。预算常量集中在 `CLT.LIMITS`。诊断输出 `[CLT:DIAG] collect/resolve/batch/apply/finish/fatal` 并写入 `<html data-clt-diag>`，一行读取：`copy(JSON.parse(document.documentElement.dataset.cltDiag))`。
+`collector.js` 收集文本节点、块单元与 `title`/`alt`/`placeholder`/`aria-*` 属性单元；`dom-rules.js` 负责硬跳过、控件区判定、短标签判定与布局启发式；`page-translator.js` 调度分批队列（每批 ≤20 单元 / ≤1000 字符，批间并发 1，单批 45s 超时；批次超时会 abort 该批 `runBatch`，不会留下继续推理的僵尸批次），用 Map/WeakMap 保存原文快照，支持双语插入与沉浸式原地替换（双语对照全局统一保留原文并插入译文：阅读区插译文块，控件区/行内片段插 `data-clt-mode="inline"` 行内译文；只有沉浸式才原地替换文本节点）、`MutationObserver` 动态补翻和 SPA 重写后的原文贴回，并能完整 `restore()`。阅读块内多个文本节点会用私有区占位符串成整句（`inplace-run`，对齐 Google 桌面翻译的 compound 拆分），译文按标记切回原文本节点，`<a>`/`<strong>`/`<br>` 原位保留；占位符损坏时自动退回逐节点翻译。预算常量集中在 `CLT.LIMITS`。诊断输出 `[CLT:DIAG] collect/resolve/batch/apply/finish/fatal` 并写入 `<html data-clt-diag>`，一行读取：`copy(JSON.parse(document.documentElement.dataset.cltDiag))`。
 
 ### 划词与保护模式
 

@@ -419,6 +419,22 @@
     }
   }
 
+  /**
+   * 运行时更新推理限流参数（Options 保存后在页面 / 划词请求里下发）。
+   * 字段缺省时保持当前配置；调度器未加载时安全 no-op。
+   */
+  function configure(options) {
+    const opts = options || {};
+    const patch = {};
+    if (typeof opts.rateLimitEnabled === 'boolean') patch.rateLimitEnabled = opts.rateLimitEnabled;
+    if (opts.rateLimitRefill !== undefined) patch.refillPerSec = Number(opts.rateLimitRefill);
+    if (opts.rateLimitCapacity !== undefined) patch.capacity = Number(opts.rateLimitCapacity);
+    if (scheduler && typeof scheduler.configure === 'function' && Object.keys(patch).length) {
+      scheduler.configure(patch);
+    }
+    return ok({ queue: scheduler && typeof scheduler.stats === 'function' ? scheduler.stats() : null });
+  }
+
   /** 释放实例：传 pair 只释放该语言对，不传则全部释放 */
   async function dispose(pair) {
     const targets = [];
@@ -472,6 +488,7 @@
     prepare,
     prime,
     translate,
+    configure,
     dispose,
     stats
   });

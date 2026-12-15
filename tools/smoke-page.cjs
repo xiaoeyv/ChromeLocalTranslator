@@ -112,7 +112,9 @@ check('notranslate 类名跳过', rules.shouldSkipElement(el('div', null, { clas
 check('contenteditable 跳过', rules.shouldSkipElement(el('div', null, { editable: true })) === 'editable');
 check('hidden 属性跳过', rules.shouldSkipElement(el('div', null, { hidden: true })) === 'hidden');
 check('自身插入的译文节点跳过', rules.shouldSkipElement(el('span', { 'data-clt': 'tr' })) === 'ours');
-check('已翻译的原文块跳过（防重复翻译）', rules.shouldSkipElement(el('p', { 'data-clt-state': 'done' })) === 'ours');
+// data-clt-state 是原文块的状态标记，不是译文节点：不能再整棵剪掉，
+// 否则动态追加到已翻卡片里的新内容永远收不到。防重复翻译交给收集阶段的 isSkipped。
+check('已翻译的原文块不再整棵跳过', rules.shouldSkipElement(el('p', { 'data-clt-state': 'done' })) === null);
 
 // 与 Google 桌面翻译对齐的边界：注音、软换行、嵌入内容、非 HTML 命名空间
 check('ruby/rt/rp 注音整棵跳过', ['ruby', 'rt', 'rp'].every((tag) => rules.shouldSkipElement(el(tag))));
@@ -717,6 +719,25 @@ check('translate=yes 不能救 <pre> 子树',
 
 const nestedOff = el('span', { translate: 'no' }, { parent: translateOnSpan });
 check('更近的 translate=no 覆盖外层 yes', rules.resolveTranslateIntent(nestedOff) === 'no');
+
+/* 页面级 opt-out（Tokopedia 的 <html lang="id" translate="no">）：显式点击翻译时忽略文档根，
+   后代元素上的 translate=no / .notranslate 语义保持不变。 */
+const rootTranslateNo = el('html', { translate: 'no' });
+const bodyUnderRoot = el('body', null, { parent: rootTranslateNo, closestHit: rootTranslateNo });
+check('html translate=no 不再阻断用户主动触发的整页翻译',
+  rules.hasBlockedAncestor(bodyUnderRoot) === false);
+check('文档根 translate=no 不再被 shouldSkipElement 判为跳过',
+  rules.shouldSkipElement(rootTranslateNo) === null);
+const bodyTranslateNo = el('body', { translate: 'no' });
+check('body translate=no 也不再阻断显式翻译',
+  rules.hasBlockedAncestor(el('p', null, { parent: bodyTranslateNo, closestHit: bodyTranslateNo })) === false &&
+    rules.shouldSkipElement(bodyTranslateNo) === null);
+const htmlNotranslate = el('html', null, { classes: ['notranslate'] });
+check('html.notranslate 同样不阻断显式翻译',
+  rules.hasBlockedAncestor(el('p', null, { closestHit: htmlNotranslate })) === false);
+const innerTranslateNo = el('div', { translate: 'no' });
+check('普通后代元素上的 translate=no 仍按原语义阻断',
+  rules.hasBlockedAncestor(el('p', null, { parent: innerTranslateNo, closestHit: innerTranslateNo })) === true);
 check('子树存在显式 yes 时才值得下钻',
   rules.hasTranslateOverride(translateOffDiv) === true && rules.hasTranslateOverride(notranslateDiv) === true);
 

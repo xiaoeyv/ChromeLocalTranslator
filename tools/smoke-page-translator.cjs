@@ -176,6 +176,16 @@ class FakeElement {
     return closestMatching(this, selector);
   }
 
+  /** 后代包含判定：动态根合并到公共祖先依赖它 */
+  contains(other) {
+    let current = other;
+    while (current) {
+      if (current === this) return true;
+      current = current.parentNode || null;
+    }
+    return false;
+  }
+
   getClientRects() {
     return [{ width: 100, height: 20 }];
   }
@@ -555,6 +565,15 @@ function hasTranslationAfter(element) {
   return !!(next && typeof next.getAttribute === 'function' && next.getAttribute('data-clt') === 'tr');
 }
 
+/** 元素内部（含后代）所有双语译文节点：块内插入与行内插入都算 */
+function translationNodesIn(element) {
+  if (!element || typeof element.find !== 'function') return [];
+  return element.find(
+    (node) => typeof node.getAttribute === 'function' && node.getAttribute('data-clt') === 'tr',
+    []
+  );
+}
+
 /* ---------------- 用例 ---------------- */
 
 (async () => {
@@ -792,9 +811,11 @@ function hasTranslationAfter(element) {
   await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
   await waitIdle(translator);
   check(
-    'flex 名录行：两处文本都被实际替换',
-    roll.textContent.includes('译:Divesh Aggarwal') &&
-      roll.textContent.includes('译:National University of Singapore'),
+    'flex 名录行：两处文本都保留原文并插入双语译文',
+    roll.textContent.includes('Divesh Aggarwal') &&
+      roll.textContent.includes('National University of Singapore') &&
+      translationNodesIn(roll).length === 2 &&
+      translationNodesIn(roll).every((node) => node.textContent.includes('译:')),
     roll.textContent
   );
 
@@ -976,13 +997,17 @@ function hasTranslationAfter(element) {
   );
   check('父级 flex 行仍然只有一个子项', flexRow.children.length === 1, flexRow.children.length);
   check(
-    '自身是 flex row 的容器不作为单元',
-    toolbar.find((node) => node.hasAttribute('data-clt'), []).length === 0
+    '自身是 flex row 的容器不作为单元（译文落在链接内部，不新增 flex item）',
+    toolbar.children.length === 1 &&
+      toolbar.children[0].tagName === 'A' &&
+      translationNodesIn(toolbar.children[0]).length === 1
   );
-  // 叶子兜底不因父级 flex 而拒绝：链接文案走安全的原地替换，不新增 flex item
+  // 叶子兜底不因父级 flex 而拒绝：双语模式下保留原文，译文插在链接元素内部
   check(
-    'flex row 内的链接文案原地替换（不插块、不新增 flex item）',
-    toolbar.textContent.includes('译:Sign in here') && toolbar.children.length === 1,
+    'flex row 内的链接保留原文并插入双语译文（不新增 flex item）',
+    toolbar.textContent.includes('Sign in here') &&
+      toolbar.textContent.includes('译:') &&
+      toolbar.children.length === 1,
     toolbar.textContent
   );
 
@@ -1004,20 +1029,46 @@ function hasTranslationAfter(element) {
   await waitIdle(translator);
   const inplaceSnap = translator.snapshot();
 
-  check('导航链接文本被原地替换', navLink.textContent === '译:Pull requests', navLink.textContent);
-  check('第二个链接同样替换', navLink2.textContent === '译:Issues', navLink2.textContent);
-  check('按钮文本被原地替换', signIn.textContent === '译:Sign in', signIn.textContent);
   check(
-    '控件区内没有任何插入节点',
-    nav.find((node) => node.hasAttribute('data-clt'), []).length === 0
+    '导航链接保留原文并在控件内插入行内译文',
+    navLink.textContent.startsWith('Pull requests') &&
+      translationNodesIn(navLink).length === 1 &&
+      translationNodesIn(navLink)[0].getAttribute('data-clt-mode') === 'inline' &&
+      translationNodesIn(navLink)[0].textContent.startsWith('译:'),
+    navLink.textContent
+  );
+  check(
+    '第二个链接同样保留原文并插入译文',
+    navLink2.textContent.startsWith('Issues') &&
+      translationNodesIn(navLink2).length === 1 &&
+      translationNodesIn(navLink2)[0].textContent === '译:Issues',
+    navLink2.textContent
+  );
+  check(
+    '按钮文案保留原文并插入行内译文',
+    signIn.textContent.startsWith('Sign in') &&
+      translationNodesIn(signIn).length === 1 &&
+      translationNodesIn(signIn)[0].textContent === '译:Sign in',
+    signIn.textContent
+  );
+  check(
+    '控件区译文只插在控件内部（没有插到控件外的块级兄弟）',
+    translationNodesIn(nav).length === 2 &&
+      translationNodesIn(nav).every((node) => node.getAttribute('data-clt-mode') === 'inline') &&
+      !hasTranslationAfter(nav) &&
+      !hasTranslationAfter(signIn)
   );
   check('控件元素自身仍然存在', nav.tagName === 'NAV' && signIn.tagName === 'BUTTON');
   check(
     '正文段落仍走双语插入',
     !!body.nextElementSibling && body.nextElementSibling.getAttribute('data-clt') === 'tr'
   );
-  check('统计里区分原地替换数量', inplaceSnap.stats.inplace === 3, inplaceSnap.stats);
-  check('推理总数包含原地替换', inplaceSnap.stats.translated === 4, inplaceSnap.stats);
+  check(
+    '双语模式不再原地替换（inplace=0，行内插入 3 条）',
+    inplaceSnap.stats.inplace === 0 && inplaceSnap.stats.inline === 3,
+    inplaceSnap.stats
+  );
+  check('推理总数包含行内插入', inplaceSnap.stats.translated === 4, inplaceSnap.stats);
 
   const restoredCount = translator.restore();
   check('restore 还原链接原文', navLink.textContent === 'Pull requests', navLink.textContent);
@@ -1035,7 +1086,13 @@ function hasTranslationAfter(element) {
   translator = new CLT.content.PageTranslator();
   await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
   await waitIdle(translator);
-  check('失效测试前已完成替换', doomedLink.textContent === '译:Will be removed', doomedLink.textContent);
+  check(
+    '失效测试前已完成双语插入',
+    doomedLink.textContent.startsWith('Will be removed') &&
+      translationNodesIn(doomedLink).length === 1 &&
+      translationNodesIn(doomedLink)[0].textContent === '译:Will be removed',
+    doomedLink.textContent
+  );
 
   doomedLink.remove(); // 模拟框架把整棵子树换掉
 
@@ -1098,13 +1155,18 @@ function hasTranslationAfter(element) {
   await waitIdle(translator);
   const rowSnap = translator.snapshot();
 
-  check('全短的一行：整行原地替换', cellName.textContent === '译:Name' && cellStatus.textContent === '译:Status', [
-    cellName.textContent,
-    cellStatus.textContent
-  ]);
   check(
-    '全短的一行没有插入任何双语节点',
-    trShort.find((node) => node.hasAttribute('data-clt'), []).length === 0
+    '全短的一行：整行统一双语（保留原文 + 译文插在单元格内）',
+    cellName.textContent.startsWith('Name') &&
+      cellStatus.textContent.startsWith('Status') &&
+      translationNodesIn(cellName).length === 1 &&
+      translationNodesIn(cellStatus).length === 1 &&
+      translationNodesIn(cellName)[0].getAttribute('data-clt-mode') === 'inside',
+    [cellName.textContent, cellStatus.textContent]
+  );
+  check(
+    '全短的一行插入 2 个双语译文节点',
+    trShort.find((node) => node.hasAttribute('data-clt'), []).length === 2
   );
   check(
     '含正文的一行：整行双语插入（原文保留）',
@@ -1117,7 +1179,11 @@ function hasTranslationAfter(element) {
     trMixed.find((node) => node.hasAttribute('data-clt'), []).length
   );
   check('同一行内模式一致（不会混用）', cellLabel.textContent !== '译:License');
-  check('整组统计正确（2 原地 + 2 双语）', rowSnap.stats.inplace === 2 && rowSnap.stats.translated === 4, rowSnap.stats);
+  check(
+    '整组统计正确（双语模式 inplace=0，4 段全部双语呈现）',
+    rowSnap.stats.inplace === 0 && rowSnap.stats.translated === 4,
+    rowSnap.stats
+  );
 
   /* 7.9 同语言段落不进模型 */
   resetPage();
@@ -1243,8 +1309,13 @@ function hasTranslationAfter(element) {
     trComplex.find((node) => node.hasAttribute('data-clt'), []).length
   );
   check(
-    '对照组：没有复杂项时整行仍走原地替换',
-    cellLinkA.textContent === '译:Status' && cellLinkB.textContent === '译:Owner',
+    '对照组：没有复杂项时整行同样统一双语（保留原文）',
+    cellLinkA.textContent.startsWith('Status') &&
+      cellLinkB.textContent.startsWith('Owner') &&
+      translationNodesIn(cellLinkA).length === 1 &&
+      translationNodesIn(cellLinkB).length === 1 &&
+      cellLinkA.textContent.includes('译:') &&
+      cellLinkB.textContent.includes('译:'),
     [cellLinkA.textContent, cellLinkB.textContent]
   );
 
@@ -1269,12 +1340,22 @@ function hasTranslationAfter(element) {
   await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
   await waitIdle(translator);
 
-  check('控件已原地替换', mixLink.textContent === '译:Pull requests', mixLink.textContent);
-  check('整行短文本已原地替换', mixTd1.textContent === '译:Name', mixTd1.textContent);
+  check(
+    '控件保留原文并插入行内译文',
+    mixLink.textContent.startsWith('Pull requests') &&
+      translationNodesIn(mixLink).length === 1 &&
+      translationNodesIn(mixLink)[0].getAttribute('data-clt-mode') === 'inline',
+    mixLink.textContent
+  );
+  check(
+    '整行短文本保留原文并插入双语译文',
+    mixTd1.textContent.startsWith('Name') && translationNodesIn(mixTd1).length === 1,
+    mixTd1.textContent
+  );
   check('正文已插入双语节点', hasTranslationAfter(mixPara));
 
   const cleaned = translator.restore();
-  check('restore 返回值包含两类痕迹（4 处文本 + 1 个节点）', cleaned === 5, cleaned);
+  check('restore 返回值包含全部 5 个译文节点', cleaned === 5, cleaned);
   check('链接文案已还原', mixLink.textContent === 'Pull requests', mixLink.textContent);
   check('按钮文案已还原', mixBtn.textContent === 'Sign in', mixBtn.textContent);
   check('单元格文案已还原', mixTd1.textContent === 'Name' && mixTd2.textContent === 'Status', [
@@ -1286,9 +1367,9 @@ function hasTranslationAfter(element) {
   check('插入节点已全部移除（.clt-tr 兜底）', document.querySelectorAll('.clt-tr').length === 0);
   check('原文块标记已清空', document.querySelectorAll('[data-clt-state]').length === 0);
   check(
-    '恢复统计可核对（1 个节点 / 4 处文本 / 0 处跳过）',
-    translator.lastRestore.removed === 1 &&
-      translator.lastRestore.restoredText === 4 &&
+    '恢复统计可核对（5 个译文节点 / 0 处文本改写 / 0 处跳过）',
+    translator.lastRestore.removed === 5 &&
+      translator.lastRestore.restoredText === 0 &&
       translator.lastRestore.skippedText === 0,
     translator.lastRestore
   );
@@ -1698,6 +1779,57 @@ function hasTranslationAfter(element) {
   );
   check('25 段切成 2 批（20 + 5）', queueRunCalls === 2, queueRunCalls);
   check('分批后 25 段全部处理', batchSnap.progress.done === 25 && batchSnap.stats.translated === 25, batchSnap.progress);
+
+  /* 8.1b 批次超时：runBatch 必须收到 abort 并停手（不能变成继续推理/写 DOM 的僵尸批次） */
+  resetPage();
+  const TimeoutLimitedQueue = CLT.queues.LimitedQueue;
+  CLT.queues.LimitedQueue = class extends TimeoutLimitedQueue {
+    constructor(options) {
+      // 只改超时，其余（并发、上限）仍来自 LIMITS
+      super(Object.assign({}, options, { defaultTimeoutMs: 60 }));
+    }
+    run(taskFactory, options) {
+      return super.run(taskFactory, Object.assign({}, options, { timeoutMs: 60 }));
+    }
+  };
+  // 85 段切成 5 批（20×4 + 5）：每批 60ms 超时，整轮约 300ms 才结束。
+  // 这样第一批的"僵尸"有足够时间继续推理，能暴露继续跑/重复记账的问题。
+  for (let i = 0; i < 85; i += 1) {
+    document.body.appendChild(new FakeElement('p', { text: `Zombie batch paragraph number ${i} in English.` }));
+  }
+  state.delay = 40; // 每段推理 40ms，60ms 的批次超时会在第 2 段中途触发
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+  await waitIdle(translator, 5000);
+
+  const zombieSnap = translator.snapshot();
+  const callsAtDone = state.translateCalls;
+  const spansAtDone = spans().length;
+  // 超时后底层 Promise 可能还在收尾：给它时间，确认没有"迟到"的推理与写盘
+  await new Promise((resolve) => setTimeout(resolve, 260));
+  const callsLater = state.translateCalls;
+  const spansLater = spans().length;
+
+  check('批次超时后不再继续推理（无僵尸请求）', callsLater === callsAtDone && callsAtDone < 20, {
+    callsAtDone,
+    callsLater
+  });
+  check('批次超时后不再写 DOM', spansLater === spansAtDone && spansLater < 20, {
+    spansAtDone,
+    spansLater
+  });
+  check(
+    '超时批次不会重复记账（processed 不超过 total）',
+    zombieSnap.progress.done <= zombieSnap.progress.total && zombieSnap.progress.total === 85,
+    zombieSnap.progress
+  );
+  check(
+    '每批都按超时失败记账，诊断可见 E_TIMEOUT',
+    zombieSnap.stats.batchFailures === 5 && zombieSnap.diag['batch-error'].code === 'E_TIMEOUT',
+    { batchFailures: zombieSnap.stats.batchFailures, diag: zombieSnap.diag['batch-error'] }
+  );
+
+  state.delay = 0;
   CLT.queues.LimitedQueue = OriginalLimitedQueue;
 
   /* 8.2 Shadow DOM：组件内部段落也要收集、翻译、恢复 */
@@ -1726,7 +1858,7 @@ function hasTranslationAfter(element) {
   /* 8.3 start 不再被慢检测卡住：首份快照立刻是 running */
   resetPage();
   makePage();
-  const originalResolveSource = CLT.detector.resolveSource;
+  const probeResolveSource = CLT.detector.resolveSource;
   CLT.detector.resolveSource = async () => {
     await new Promise((resolve) => setTimeout(resolve, 150));
     return { ok: true, data: { lang: 'en', confidence: 0.9 } };
@@ -1741,7 +1873,7 @@ function hasTranslationAfter(element) {
     { startElapsed, status: earlySnap.data.status }
   );
   await waitIdle(translator, 3000);
-  CLT.detector.resolveSource = originalResolveSource;
+  CLT.detector.resolveSource = probeResolveSource;
 
   /* 8.4 诊断打点：collect/resolve/batch/apply/finish 全链路可见 */
   resetPage();
@@ -1821,11 +1953,21 @@ function hasTranslationAfter(element) {
   await waitIdle(translator);
   const productSnap = translator.snapshot();
   check(
-    '叶子 span 里的商品标题被收集并翻译',
-    productTitle.textContent === '译:Sepatu pria original murah',
-    productTitle.textContent
+    '叶子里的商品标题保留原文并插入双语译文',
+    productTitle.textContent === 'Sepatu pria original murah' &&
+      productLink.textContent.includes('Sepatu pria original murah') &&
+      translationNodesIn(productLink).length === 1 &&
+      translationNodesIn(productLink)[0].textContent.startsWith('译:') &&
+      translationNodesIn(productLink)[0].textContent.includes('Sepatu pria original murah'),
+    productLink.textContent
   );
-  check('收集诊断区分 block/inplace', productSnap.diag.collect.inplace >= 1 && productSnap.diag.collect.units >= 2, productSnap.diag.collect);
+  check(
+    '收集诊断区分双语块与行内（双语模式 inplace=0）',
+    productSnap.diag.collect.inplace === 0 &&
+      productSnap.diag.collect.block >= 2 &&
+      productSnap.diag.collect.units >= 2,
+    productSnap.diag.collect
+  );
   check('印尼电商价格不作为翻译单元', CLT.domRules.classifyText('Rp 129.000') === 'price');
 
   /* 8.8 <main> 内的正文必须照常翻译（回归：排除"MAIN 不翻译"的猜测） */
@@ -2440,21 +2582,36 @@ function hasTranslationAfter(element) {
   translator = new CLT.content.PageTranslator();
   await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
   await waitIdle(translator);
+  const directTranslations = translationNodesIn(directHost).filter(
+    (node) => node.getAttribute('data-clt-mode') === 'inline'
+  );
   check(
-    '块容器直接文本被原地翻译',
-    directHost.childNodes[0].nodeValue.includes('译:Read the intro text'),
-    directHost.childNodes[0].nodeValue
+    '块容器直接文本保留原文并插入行内译文',
+    directHost.childNodes[0].nodeValue === 'Read the intro text before the list and keep reading.' &&
+      directTranslations.length === 1 &&
+      directTranslations[0].textContent.includes('译:Read the intro text'),
+    { text: directHost.childNodes[0].nodeValue, nodes: directTranslations.map((n) => n.textContent) }
   );
   check('块内嵌套段落仍走双语插入', hasTranslationAfter(nestedPara));
-  check(
-    '横向 flex 容器的裸文本也被翻译',
-    flexHost.childNodes[0].nodeValue.includes('译:Flex row text'),
-    flexHost.childNodes[0].nodeValue
+  const flexHostTranslations = translationNodesIn(flexHost).filter(
+    (node) => node.getAttribute('data-clt-mode') === 'inline'
   );
   check(
-    '整组收集时 flex 行自身的裸文本不丢',
-    flexPeers.childNodes[0].nodeValue.includes('译:Total'),
-    flexPeers.childNodes[0].nodeValue
+    '横向 flex 容器的裸文本保留原文并插入行内译文',
+    flexHost.childNodes[0].nodeValue === 'Flex row text without span wrappers.' &&
+      flexHostTranslations.length === 1 &&
+      flexHostTranslations[0].textContent.includes('译:Flex row text'),
+    { text: flexHost.childNodes[0].nodeValue, nodes: flexHostTranslations.map((n) => n.textContent) }
+  );
+  const flexPeersTranslations = translationNodesIn(flexPeers).filter(
+    (node) => node.getAttribute('data-clt-mode') === 'inline'
+  );
+  check(
+    '整组收集时 flex 行自身的裸文本保留原文并插入行内译文',
+    flexPeers.childNodes[0].nodeValue === 'Total ' &&
+      flexPeersTranslations.length === 1 &&
+      flexPeersTranslations[0].textContent.includes('译:Total'),
+    { text: flexPeers.childNodes[0].nodeValue, nodes: flexPeersTranslations.map((n) => n.textContent) }
   );
 
   /* 18. H5：no-units 早退仍启动观察器，后续内容可补翻 */
@@ -2626,7 +2783,13 @@ function hasTranslationAfter(element) {
   translator = new CLT.content.PageTranslator();
   await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
   await waitIdle(translator);
-  check('全大写按钮文案被翻译', upperButton.textContent === '译:SIGN IN', upperButton.textContent);
+  check(
+    '全大写按钮文案保留原文并插入行内译文',
+    upperButton.textContent.startsWith('SIGN IN') &&
+      translationNodesIn(upperButton).length === 1 &&
+      translationNodesIn(upperButton)[0].textContent === '译:SIGN IN',
+    upperButton.textContent
+  );
   check(
     '连字符复合词随整句进入模型',
     state.texts.some((text) => text.includes('multi-language') && text.includes('AI-powered')),
@@ -2731,9 +2894,9 @@ function hasTranslationAfter(element) {
     redditUnits.map((unit) => `${unit.mode}:${unit.text.slice(0, 12)}`)
   );
   check(
-    'Reddit 结构：前 7 段走块级 sibling，来源段因短标签 + 链接走 inplace',
-    redditUnits.slice(0, 7).every((unit) => unit.mode === 'sibling') &&
-      redditUnits[7].mode === 'inplace',
+    'Reddit 结构：双语模式下全部走双语块（不再因短标签 + 链接退回原地替换）',
+    redditUnits.every((unit) => unit.mode === 'sibling' || unit.mode === 'inside' || unit.mode === 'block') &&
+      redditUnits[7].mode === 'sibling',
     redditUnits.map((unit) => unit.mode)
   );
   check(
@@ -2771,8 +2934,10 @@ function hasTranslationAfter(element) {
   check('Reddit 结构：目标中文时英文段落有双语译文', hasTranslationAfter(redditP2));
   check('Reddit 结构：目标中文时混排中文段落不整段重翻', !hasTranslationAfter(redditP3));
   check(
-    'Reddit 结构：混排段落里的英文链接被补翻',
-    redditA3.textContent.startsWith('译:'),
+    'Reddit 结构：混排段落里的英文链接保留原文并补翻',
+    redditA3.textContent.startsWith("DeepSeek and Huawei's efforts") &&
+      translationNodesIn(redditA3).length === 1 &&
+      translationNodesIn(redditA3)[0].textContent.startsWith('译:'),
     redditA3.textContent
   );
   check(
@@ -2804,8 +2969,11 @@ function hasTranslationAfter(element) {
   await translator.start({ source: 'auto', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
   await waitIdle(translator);
   check(
-    '同语言块内的英文链接被原地补翻',
-    inlineForeignA.textContent.startsWith('译:'),
+    '同语言块内的英文链接保留原文并插入行内译文',
+    inlineForeignA.textContent.startsWith('Read the full English documentation here') &&
+      translationNodesIn(inlineForeignA).length === 1 &&
+      translationNodesIn(inlineForeignA)[0].getAttribute('data-clt-mode') === 'inline' &&
+      translationNodesIn(inlineForeignA)[0].textContent.startsWith('译:'),
     inlineForeignA.textContent
   );
   check(
@@ -2873,8 +3041,11 @@ function hasTranslationAfter(element) {
   const styleSnap = translator.snapshot();
 
   check(
-    'display:inline 的 div 走原地替换（不插块级节点）',
-    inlineHost.textContent === '译:Inline styled container text.',
+    'display:inline 的 div 保留原文并在元素内插入双语译文',
+    inlineHost.textContent.startsWith('Inline styled container text.') &&
+      translationNodesIn(inlineHost).length === 1 &&
+      translationNodesIn(inlineHost)[0].getAttribute('data-clt-mode') === 'inside' &&
+      inlineHost.textContent.includes('译:Inline styled container text.'),
     inlineHost.textContent
   );
   check(
@@ -2882,14 +3053,21 @@ function hasTranslationAfter(element) {
     hasTranslationAfter(blockSpan),
     blockSpan.nextElementSibling && blockSpan.nextElementSibling.textContent
   );
-  check(
-    '段落自身文本没有被 span 的译文吞掉',
-    blockSpanHost.childNodes[0].nodeValue.startsWith('译:Lead text before'),
-    blockSpanHost.childNodes[0].nodeValue
+  const styleDirectTranslation = translationNodesIn(blockSpanHost).filter(
+    (node) => node.getAttribute('data-clt-mode') === 'inline'
   );
   check(
-    '统计区分原地替换与双语插入',
-    styleSnap.stats.inplace >= 1 && styleSnap.stats.translated >= 2,
+    '段落自身文本保留原文并插入行内译文，不被 span 的译文吞掉',
+    blockSpanHost.childNodes[0].nodeValue === 'Lead text before block span. ' &&
+      styleDirectTranslation.length === 1 &&
+      styleDirectTranslation[0].textContent.startsWith('译:Lead text before'),
+    { text: blockSpanHost.childNodes[0].nodeValue, nodes: styleDirectTranslation.map((n) => n.textContent) }
+  );
+  check(
+    '双语模式统计：inplace=0，行内插入单独计数',
+    styleSnap.stats.inplace === 0 &&
+      styleSnap.stats.inline >= 1 &&
+      styleSnap.stats.translated >= 2,
     styleSnap.stats
   );
 
@@ -2902,10 +3080,12 @@ function hasTranslationAfter(element) {
   await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
   await waitIdle(translator);
   check(
-    '行内页面按原地替换，不往 body 外插节点',
-    inlineOnlySpan.textContent === '译:An inline-only page body text.' &&
+    '整页只有行内内容：保留原文并在 span 内部插入译文，不往 body 外插节点',
+    inlineOnlySpan.textContent.startsWith('An inline-only page body text.') &&
+      inlineOnlySpan.textContent.includes('译:An inline-only page body text.') &&
       document.body.children.length === 1 &&
-      document.querySelectorAll('[data-clt="tr"]').length === 0,
+      document.querySelectorAll('[data-clt="tr"]').length === 1 &&
+      document.querySelectorAll('[data-clt="tr"]')[0].getAttribute('data-clt-mode') === 'inside',
     { text: inlineOnlySpan.textContent, children: document.body.children.length }
   );
 
@@ -3318,6 +3498,1530 @@ function hasTranslationAfter(element) {
     state.priorities[state.priorities.length - 1] === 'background',
     state.priorities
   );
+
+  /* 35. characterData：已翻译的文本节点被改成全新外文 → 重翻而不是贴回旧译文 */
+  resetPage();
+  const rewritePara = new FakeElement('p', { text: 'Original English sentence.' });
+  document.body.appendChild(rewritePara);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive' });
+  await waitIdle(translator);
+  const rewriteText = rewritePara.childNodes[0];
+  check(
+    '沉浸式已就地替换（前置条件）',
+    rewritePara.textContent === '译:Original English sentence.' && translator.replacedTexts.has(rewriteText),
+    rewritePara.textContent
+  );
+
+  rewriteText.nodeValue = 'Brand new foreign sentence from the framework.';
+  translator.onMutations([{ type: 'characterData', target: rewriteText }]);
+  check(
+    '全新外文不会被贴回旧译文',
+    rewriteText.nodeValue === 'Brand new foreign sentence from the framework.',
+    rewriteText.nodeValue
+  );
+  check('旧快照被清掉，节点不再算已翻译', translator.replacedTexts.has(rewriteText) === false);
+  check(
+    '文本变更登记为动态根（父元素）',
+    translator.dynamicRoots.includes(rewritePara),
+    translator.dynamicRoots.map((node) => node.tagName)
+  );
+
+  translator.dynamicRoots.length = 0;
+  translator.dynamicRoots.push(rewritePara);
+  await translator.translateDynamic();
+  check(
+    '全新外文被重新翻译',
+    rewritePara.textContent === '译:Brand new foreign sentence from the framework.',
+    rewritePara.textContent
+  );
+
+  /* 36. attributes：已翻译属性被改成新值 → 重翻而不是保留旧译文 */
+  resetPage();
+  const attrBtn = new FakeElement('button');
+  attrBtn.setAttribute('title', 'Old title text');
+  const attrHost = new FakeElement('p', { text: 'A paragraph next to the button.' });
+  attrHost.appendChild(attrBtn);
+  document.body.appendChild(attrHost);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
+  await waitIdle(translator);
+  check(
+    '属性已翻译（前置条件）',
+    attrBtn.getAttribute('title') === '译:Old title text',
+    attrBtn.getAttribute('title')
+  );
+
+  attrBtn.setAttribute('title', 'Brand new title from the framework');
+  translator.onMutations([{ type: 'attributes', target: attrBtn, attributeName: 'title' }]);
+  check(
+    '属性新值不会被旧译文覆盖',
+    attrBtn.getAttribute('title') === 'Brand new title from the framework',
+    attrBtn.getAttribute('title')
+  );
+  check('属性变更登记为动态根', translator.dynamicRoots.includes(attrBtn));
+
+  translator.dynamicRoots.length = 0;
+  translator.dynamicRoots.push(attrBtn);
+  await translator.translateDynamic();
+  check(
+    '属性新值被重新翻译',
+    attrBtn.getAttribute('title') === '译:Brand new title from the framework',
+    attrBtn.getAttribute('title')
+  );
+
+  /* 37. 沉浸式大容器：末尾追加的新段落不被已翻译内容挤出预算 */
+  resetPage();
+  const feedBody = new FakeElement('div', { className: 'feed' });
+  document.body.appendChild(feedBody);
+  const fillerSentence = 'This paragraph explains the local translation pipeline in detail. ';
+  for (let i = 0; i < 30; i += 1) {
+    feedBody.appendChild(new FakeElement('p', { text: `${i}. ${fillerSentence.repeat(12)}` }));
+  }
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive' });
+  await waitIdle(translator, 8000);
+  check(
+    '大容器首屏全部就地替换（前置条件）',
+    translator.snapshot().stats.translated === 30,
+    translator.snapshot().stats
+  );
+
+  const lateFeedPara = new FakeElement('p', {
+    text: 'Brand new paragraph appended at the very end of the feed.'
+  });
+  feedBody.appendChild(lateFeedPara);
+  // 模拟框架整块重渲染：变更根是容器本身，而不是新增的段落
+  translator.dynamicRoots.push(feedBody);
+  await translator.translateDynamic();
+  const feedSnap = translator.snapshot();
+  check(
+    '末尾新段落未被已翻译内容挤出预算',
+    lateFeedPara.textContent === '译:Brand new paragraph appended at the very end of the feed.',
+    lateFeedPara.textContent
+  );
+  check('动态收集只留下真正的新段落', feedSnap.diag.dynamic.collected === 1, feedSnap.diag.dynamic);
+  check('已翻过的段落不占动态预算', feedSnap.stats.dynamicUnits === 1, feedSnap.stats.dynamicUnits);
+
+  /* 38. 双语：已标记 data-clt-state 的块自身文本被改写 → 旧译文被替换 */
+  resetPage();
+  const rewrittenBlock = new FakeElement('p', { text: 'First version of the block.' });
+  document.body.appendChild(rewrittenBlock);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
+  await waitIdle(translator);
+  check(
+    '双语已插入译文并打上状态标记（前置条件）',
+    hasTranslationAfter(rewrittenBlock) && rewrittenBlock.getAttribute('data-clt-state') === 'done',
+    rewrittenBlock.getAttribute('data-clt-state')
+  );
+
+  rewrittenBlock.textContent = 'Second version of the block.';
+  translator.onMutations([{ addedNodes: [rewrittenBlock.childNodes[0]] }]);
+  await translator.translateDynamic();
+  const rewrittenNext = rewrittenBlock.nextElementSibling;
+  check(
+    '旧译文被替换为最新译文',
+    rewrittenNext && rewrittenNext.textContent === '译:Second version of the block.',
+    rewrittenNext && rewrittenNext.textContent
+  );
+  check(
+    '页面上只剩一个译文节点（旧节点已清理）',
+    document.querySelectorAll('[data-clt="tr"]').length === 1,
+    document.querySelectorAll('[data-clt="tr"]').length
+  );
+  check(
+    '状态标记保留（块仍是已翻译状态）',
+    rewrittenBlock.getAttribute('data-clt-state') === 'done',
+    rewrittenBlock.getAttribute('data-clt-state')
+  );
+
+  /* 39. no-units 早退 + 无 <html lang>：动态英文段落补做语言检测 */
+  resetPage();
+  // 前面的用例（Reddit 混排）曾把 <html lang> 设成 en，这里必须清掉才能覆盖"没有 lang"的路径
+  document.documentElement.removeAttribute('lang');
+  const autoProbe = new CLT.content.PageTranslator();
+  const styleBefore = document.head.children.filter((node) => node.id === 'clt-page-style').length;
+  const autoStart = await autoProbe.start({ source: 'auto', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
+  const autoSnap = autoProbe.snapshot();
+  check(
+    '空页面 auto 模式仍是 done/no-units',
+    autoStart.ok && autoSnap.status === 'done' && autoSnap.note === 'no-units',
+    { status: autoSnap.status, note: autoSnap.note }
+  );
+  check(
+    '早退前已注入译文样式',
+    document.head.children.filter((node) => node.id === 'clt-page-style').length > styleBefore,
+    document.head.children.map((node) => node.id)
+  );
+
+  const detectSamples = [];
+  const dynamicResolveSource = CLT.detector.resolveSource;
+  CLT.detector.resolveSource = async (sample) => {
+    detectSamples.push(sample);
+    return { ok: true, data: { lang: 'en', confidence: 0.8, strategy: 'detected' } };
+  };
+  try {
+    const lateEnglish = new FakeElement('p', {
+      text: 'Content rendered after the first click in English.'
+    });
+    document.body.appendChild(lateEnglish);
+    autoProbe.dynamicRoots.push(lateEnglish);
+    await autoProbe.translateDynamic();
+    check('动态流程补做语言检测', detectSamples.length >= 1, detectSamples.length);
+    check('检测结果回填页面源语言', autoProbe.pairInfo.src === 'en', autoProbe.pairInfo);
+    check(
+      '早退后新增的英文段落被翻译',
+      hasTranslationAfter(lateEnglish),
+      lateEnglish.nextElementSibling && lateEnglish.nextElementSibling.textContent
+    );
+  } finally {
+    CLT.detector.resolveSource = dynamicResolveSource;
+  }
+
+  /* 40. 并发触发多次 translateDynamic：只有一路执行，计数不重复 */
+  resetPage();
+  const concurrentBase = new FakeElement('p', { text: 'Base paragraph for the concurrency test.' });
+  document.body.appendChild(concurrentBase);
+  translator = new CLT.content.PageTranslator();
+  // 关掉短句合并：这条断言数的是"每段各一次请求"，合并会把 4 段并成 1 次请求
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+  await waitIdle(translator);
+
+  const concurrentParas = [];
+  for (let i = 0; i < 4; i += 1) {
+    const paragraph = new FakeElement('p', { text: `Concurrent paragraph number ${i} in English.` });
+    document.body.appendChild(paragraph);
+    translator.dynamicRoots.push(paragraph);
+    concurrentParas.push(paragraph);
+  }
+  const dynamicBefore = translator.snapshot().stats.dynamicUnits;
+  const callsBefore = state.translateCalls;
+  await Promise.all([
+    translator.translateDynamic(),
+    translator.translateDynamic(),
+    translator.translateDynamic()
+  ]);
+  const concurrentSnap = translator.snapshot();
+  check(
+    '并发触发只推进一轮动态预算',
+    concurrentSnap.stats.dynamicUnits === dynamicBefore + 4,
+    { before: dynamicBefore, after: concurrentSnap.stats.dynamicUnits }
+  );
+  check(
+    '并发触发不重复调用模型',
+    state.translateCalls === callsBefore + 4,
+    { calls: state.translateCalls - callsBefore }
+  );
+  check(
+    '每一段都翻译到了',
+    concurrentParas.every((paragraph) => hasTranslationAfter(paragraph)),
+    concurrentParas.map((paragraph) => paragraph.nextElementSibling && paragraph.nextElementSibling.textContent)
+  );
+
+  /* 40b. 懒加载批次运行期间，动态补翻让位而不是并行抢引擎 */
+  resetPage();
+  const yieldBase = new FakeElement('p', { text: 'Base paragraph for the coordination test.' });
+  document.body.appendChild(yieldBase);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
+  await waitIdle(translator);
+  const yieldPara = new FakeElement('p', { text: 'Paragraph that arrives during a lazy batch.' });
+  document.body.appendChild(yieldPara);
+  translator.dynamicRoots.push(yieldPara);
+  translator.lazyRunning = true;
+  await translator.translateDynamic();
+  check(
+    '懒加载进行中时动态补翻让位',
+    translator.dynamicPending === true && !hasTranslationAfter(yieldPara),
+    { pending: translator.dynamicPending, translated: hasTranslationAfter(yieldPara) }
+  );
+  translator.lazyRunning = false;
+  await translator.translateDynamic();
+  check('让位结束后补翻完成', hasTranslationAfter(yieldPara), yieldPara.nextElementSibling && yieldPara.nextElementSibling.textContent);
+
+  /* 41. 动态译文在轮次结束落盘（不足 10 条也要写缓存） */
+  resetPage();
+  const dynCacheBase = new FakeElement('p', { text: 'Base paragraph for dynamic cache flush.' });
+  document.body.appendChild(dynCacheBase);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
+  await waitIdle(translator);
+  cacheStub.puts = []; // 只看动态这一轮写了什么
+  const dynCacheNew = new FakeElement('p', { text: 'Dynamic paragraph that must be cached.' });
+  document.body.appendChild(dynCacheNew);
+  translator.dynamicRoots.push(dynCacheNew);
+  await translator.translateDynamic();
+  check(
+    '动态译文在轮次结束落盘',
+    cacheStub.puts.some((entry) => entry.text === 'Dynamic paragraph that must be cached.'),
+    cacheStub.puts.map((entry) => entry.text)
+  );
+
+  /* 41b. 后台标签页（rAF 被挂起）时 FrameWriter 改用定时器推进 */
+  resetPage();
+  const hiddenWriter = new CLT.pageWriter.FrameWriter({ budgetMs: 0, now: () => 0 });
+  let hiddenRuns = 0;
+  sandbox.requestAnimationFrame = () => {
+    throw new Error('rAF must not be used while the page is hidden');
+  };
+  document.hidden = true;
+  try {
+    hiddenWriter.push(() => {
+      hiddenRuns += 1;
+    });
+    hiddenWriter.push(() => {
+      hiddenRuns += 1;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    check(
+      '后台标签页改用定时器推进写入',
+      hiddenRuns === 2 && hiddenWriter.pending === 0,
+      { hiddenRuns, pending: hiddenWriter.pending }
+    );
+  } finally {
+    delete document.hidden;
+    delete sandbox.requestAnimationFrame;
+  }
+
+  /* 42. 动态根超限：合并到公共祖先而不是丢掉最早到达的节点 */
+  resetPage();
+  const overflowProbe = new CLT.content.PageTranslator();
+  const overflowHost = new FakeElement('div');
+  document.body.appendChild(overflowHost);
+  const overflowCount = CLT.LIMITS.PAGE_DYNAMIC_MAX_ROOTS + 5;
+  for (let i = 0; i < overflowCount; i += 1) {
+    const item = new FakeElement('p', { text: `Overflow paragraph ${i}.` });
+    overflowHost.appendChild(item);
+    overflowProbe.addDynamicRoot(item);
+  }
+  check(
+    '动态根超限时合并且不丢弃',
+    overflowProbe.dynamicRoots.length <= CLT.LIMITS.PAGE_DYNAMIC_MAX_ROOTS &&
+      overflowProbe.dynamicRoots.includes(overflowHost),
+    {
+      roots: overflowProbe.dynamicRoots.length,
+      first: overflowProbe.dynamicRoots[0] && overflowProbe.dynamicRoots[0].tagName
+    }
+  );
+
+  /* 43. 新出现的开放 shadowRoot 自动补挂监听（同一 root 不重复挂） */
+  resetPage();
+  class FakeMutationObserver {
+    constructor(callback) {
+      this.callback = callback;
+      this.targets = [];
+    }
+    observe(target, options) {
+      this.targets.push({ target, options });
+    }
+    disconnect() {
+      this.targets.length = 0;
+    }
+    takeRecords() {
+      return [];
+    }
+  }
+  const makeShadowRoot = () => ({
+    nodeType: 11,
+    host: null,
+    childNodes: [],
+    get children() {
+      return this.childNodes.filter((node) => node.nodeType === 1);
+    },
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    find: (predicate, out) => out
+  });
+  sandbox.MutationObserver = FakeMutationObserver;
+  try {
+    const shadowHostA = new FakeElement('div');
+    shadowHostA.shadowRoot = makeShadowRoot();
+    document.body.appendChild(shadowHostA);
+
+    translator = new CLT.content.PageTranslator();
+    await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
+    check(
+      '启动时监听 body 与既有 shadowRoot',
+      translator.observer.targets.length >= 2,
+      translator.observer.targets.map((entry) => entry.target.nodeType)
+    );
+
+    const shadowHostB = new FakeElement('div');
+    const shadowRootB = makeShadowRoot();
+    shadowHostB.shadowRoot = shadowRootB;
+    document.body.appendChild(shadowHostB);
+    translator.dynamicRoots.push(shadowHostB);
+    await translator.translateDynamic();
+    check(
+      '动态内容里的新 shadowRoot 被补挂监听',
+      translator.observer.targets.filter((entry) => entry.target === shadowRootB).length === 1,
+      translator.observer.targets.length
+    );
+
+    translator.observeShadowRootsIn(shadowHostB);
+    check(
+      '同一 shadowRoot 不重复挂监听',
+      translator.observer.targets.filter((entry) => entry.target === shadowRootB).length === 1,
+      translator.observer.targets.length
+    );
+    translator.restore();
+  } finally {
+    delete sandbox.MutationObserver;
+  }
+
+  /* 44. 已翻卡片（data-clt-state）内部追加/改写内容仍要补翻（不再整棵剪枝） */
+  resetPage();
+  const feed = new FakeElement('div', { className: 'feed' });
+  const card = new FakeElement('div', { className: 'card' });
+  const cardTitle = new FakeElement('p', { text: 'Wireless headphones with noise cancelling.' });
+  card.appendChild(cardTitle);
+  feed.appendChild(card);
+  document.body.appendChild(feed);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+  await waitIdle(translator);
+  check(
+    '前置：卡片标题已翻译并打上状态标记',
+    cardTitle.getAttribute('data-clt-state') === 'done' && hasTranslationAfter(cardTitle),
+    { marker: cardTitle.getAttribute('data-clt-state'), text: cardTitle.textContent }
+  );
+
+  translator.dynamicEnabled = false;
+  const cardSpec = new FakeElement('p', { text: 'Battery life up to 30 hours.' });
+  card.appendChild(cardSpec);
+  translator.dynamicRoots.push(feed);
+  await translator.translateDynamic();
+  check(
+    '已翻卡片（data-clt-state）内追加的新段落被补翻',
+    hasTranslationAfter(cardSpec),
+    cardSpec.nextElementSibling && cardSpec.nextElementSibling.textContent
+  );
+  check(
+    '已翻卡片自身的旧译文没有重复插入',
+    document.querySelectorAll('[data-clt="tr"]').length === 2,
+    document.querySelectorAll('[data-clt="tr"]').length
+  );
+
+  // 已翻块自身再次入队：标记不再阻断收集，但不能因此重复翻译
+  const callsBeforeDupe = state.translateCalls;
+  translator.dynamicRoots.push(cardTitle);
+  await translator.translateDynamic();
+  check(
+    '已翻块自身再次入队不重复翻译',
+    state.translateCalls === callsBeforeDupe &&
+      document.querySelectorAll('[data-clt="tr"]').length === 2,
+    { calls: state.translateCalls - callsBeforeDupe, nodes: document.querySelectorAll('[data-clt="tr"]').length }
+  );
+
+  // 框架整块改写卡片文字：旧译文必须清掉、按新内容重翻
+  cardTitle.textContent = 'Wireless earbuds with adaptive audio.';
+  translator.dynamicRoots.push(feed);
+  await translator.translateDynamic();
+  check(
+    '已翻卡片文字被改写后重翻',
+    hasTranslationAfter(cardTitle) &&
+      cardTitle.nextElementSibling.textContent.includes('Wireless earbuds'),
+    cardTitle.nextElementSibling && cardTitle.nextElementSibling.textContent
+  );
+  check(
+    '改写后只保留一条新译文',
+    document.querySelectorAll('[data-clt="tr"]').length === 2,
+    document.querySelectorAll('[data-clt="tr"]').length
+  );
+
+  /* 45. 显隐切换型懒加载：hidden / aria-hidden / style / sr-only 不再被完全忽略 */
+  resetPage();
+  const hiddenCard = new FakeElement('div', { className: 'card' });
+  hiddenCard.setAttribute('hidden', '');
+  hiddenCard.setAttribute('aria-hidden', 'true');
+  const hiddenTitle = new FakeElement('p', { text: 'Foldable ladder for household use.' });
+  hiddenCard.appendChild(hiddenTitle);
+  document.body.appendChild(hiddenCard);
+
+  const srCard = new FakeElement('div', { className: 'sr-only panel' });
+  const srTitle = new FakeElement('p', { text: 'Skeleton placeholder text before expansion.' });
+  srCard.appendChild(srTitle);
+  document.body.appendChild(srCard);
+
+  const styleCard = new FakeElement('div', { className: 'drawer' });
+  styleCard.setAttribute('style', 'display:none');
+  styleCard.setAttribute('data-collapsed', 'true');
+  const styleTitle = new FakeElement('p', { text: 'Shipping calculated at checkout.' });
+  styleCard.appendChild(styleTitle);
+  document.body.appendChild(styleCard);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+  await waitIdle(translator);
+  translator.dynamicEnabled = false;
+  check('隐藏卡片首屏不翻译（前置）', !hasTranslationAfter(hiddenTitle), hiddenTitle.nextElementSibling);
+  check('sr-only 卡片首屏不翻译（前置）', !hasTranslationAfter(srTitle), srTitle.nextElementSibling);
+
+  // 展开折叠规格：只移除 hidden / aria-hidden，DOM 节点一个都没增删
+  hiddenCard.removeAttribute('hidden');
+  hiddenCard.setAttribute('aria-hidden', 'false');
+  translator.onMutations([
+    { type: 'attributes', target: hiddenCard, attributeName: 'hidden' },
+    { type: 'attributes', target: hiddenCard, attributeName: 'aria-hidden' }
+  ]);
+  check(
+    'hidden / aria-hidden 切换为可见时登记为变更根',
+    translator.dynamicRoots.includes(hiddenCard),
+    translator.dynamicRoots.map((node) => node.className)
+  );
+  await translator.translateDynamic();
+  check(
+    '显隐切换后卡片内容被补翻',
+    hasTranslationAfter(hiddenTitle),
+    hiddenTitle.nextElementSibling && hiddenTitle.nextElementSibling.textContent
+  );
+
+  // sr-only → 正常类名（Tab / 抽屉展开最常见的写法）
+  srCard.className = 'panel';
+  translator.onMutations([{ type: 'attributes', target: srCard, attributeName: 'class' }]);
+  check(
+    '移除 sr-only 类名后登记为变更根',
+    translator.dynamicRoots.includes(srCard),
+    translator.dynamicRoots.map((node) => node.className)
+  );
+  await translator.translateDynamic();
+  check(
+    '类名切换为可见后内容被补翻',
+    hasTranslationAfter(srTitle),
+    srTitle.nextElementSibling && srTitle.nextElementSibling.textContent
+  );
+
+  // style="display:none" 移除（骨架屏 / 抽屉）
+  styleCard.removeAttribute('style');
+  translator.onMutations([
+    { type: 'attributes', target: styleCard, attributeName: 'style' }
+  ]);
+  check(
+    '移除 style="display:none" 后登记为变更根',
+    translator.dynamicRoots.includes(styleCard),
+    translator.dynamicRoots.map((node) => node.className)
+  );
+
+  // 仍然隐藏的容器不登记：避免每次"变成隐藏"都白扫一遍
+  const stillHidden = new FakeElement('div', { className: 'collapsed' });
+  const stillHiddenText = new FakeElement('p', { text: 'Hidden panel content in English.' });
+  stillHidden.appendChild(stillHiddenText);
+  document.body.appendChild(stillHidden);
+  translator.dynamicRoots.length = 0;
+  stillHidden.setAttribute('aria-hidden', 'true');
+  translator.onMutations([{ type: 'attributes', target: stillHidden, attributeName: 'aria-hidden' }]);
+  check(
+    '切换为隐藏时不登记变更根',
+    !translator.dynamicRoots.includes(stillHidden),
+    translator.dynamicRoots.map((node) => node.className)
+  );
+
+  /* 46. 懒加载待翻单元的动态更新不能被 syncLazyPending 吞掉 */
+  resetPage();
+  FakeIntersectionObserver.reset();
+  sandbox.IntersectionObserver = FakeIntersectionObserver;
+  try {
+    const lazyCards = [];
+    for (let i = 0; i < 10; i += 1) {
+      const paragraph = new FakeElement('p', { text: `Lazy card title number ${i} in English.` });
+      if (i === 0) paragraph.__inViewport = true;
+      document.body.appendChild(paragraph);
+      lazyCards.push(paragraph);
+    }
+    translator = new CLT.content.PageTranslator();
+    await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+    await waitIdle(translator, 5000);
+
+    const targetCard = lazyCards[4];
+    check('前置：屏外卡片挂在懒加载队列', translator.snapshot().progress.pending === 9, translator.snapshot().progress);
+
+    translator.dynamicEnabled = false;
+    // 框架水合：把文本节点整颗换掉（旧 node 脱离文档）
+    const oldNode = targetCard.childNodes[0];
+    const freshNode = makeTextNode('Lazy card title hydrated by the framework.', targetCard);
+    targetCard.childNodes = [freshNode];
+    oldNode.isConnected = false;
+    translator.onMutations([{ type: 'characterData', target: freshNode }]);
+    await translator.translateDynamic();
+
+    check(
+      '懒加载单元的节点引用被同步（不吞更新、也不重复翻译）',
+      translator.snapshot().progress.pending === 9 && !hasTranslationAfter(targetCard),
+      { pending: translator.snapshot().progress.pending, translated: hasTranslationAfter(targetCard) }
+    );
+
+    FakeIntersectionObserver.last().trigger([targetCard]);
+    const lazyLanded = await waitFor(() => hasTranslationAfter(targetCard), 3000);
+    check(
+      '滚入视口后用同步后的新节点落盘',
+      lazyLanded && targetCard.nextElementSibling.textContent.includes('hydrated'),
+      targetCard.nextElementSibling && targetCard.nextElementSibling.textContent
+    );
+    check('同步后计数一致', translator.snapshot().progress.pending === 8, translator.snapshot().progress);
+
+    /* 46b. 同一元素承载多个单元（title + 正文）：冲突时摘掉旧待翻单元并立即补翻 */
+    resetPage();
+    FakeIntersectionObserver.reset();
+    const anchorCard = new FakeElement('a', { text: 'Wireless mouse with silent clicks.' });
+    anchorCard.setAttribute('title', 'Wireless mouse');
+    anchorCard.setAttribute('href', '/p/1');
+    document.body.appendChild(anchorCard);
+    for (let i = 0; i < 8; i += 1) {
+      document.body.appendChild(new FakeElement('p', { text: `Filler paragraph number ${i} in English.` }));
+    }
+    translator = new CLT.content.PageTranslator();
+    await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+    await waitIdle(translator, 5000);
+    check(
+      '前置：同一元素承载两个待翻单元',
+      translator.snapshot().progress.pending === 10,
+      translator.snapshot().progress
+    );
+
+    translator.dynamicEnabled = false;
+    anchorCard.textContent = 'Wireless mouse with silent clicks, newly hydrated.';
+    translator.onMutations([{ type: 'characterData', target: anchorCard.childNodes[0] }]);
+    await translator.translateDynamic();
+
+    check(
+      '多单元冲突时旧待翻单元被摘掉并立即补翻',
+      anchorCard.textContent.includes('译:Wireless mouse') &&
+        anchorCard.getAttribute('title').startsWith('译:'),
+      { text: anchorCard.textContent, title: anchorCard.getAttribute('title') }
+    );
+    check(
+      '摘掉旧单元后计数同步',
+      translator.snapshot().progress.pending === 8,
+      translator.snapshot().progress
+    );
+
+    /* 46c. 模式变化（inplace-run → inplace）：不能吞掉更新 */
+    resetPage();
+    FakeIntersectionObserver.reset();
+    const runCard = new FakeElement('div', { className: 'promo' });
+    runCard.appendChild(new FakeElement('a', { text: 'Free shipping' }));
+    runCard.appendChild(makeTextNode(' for members only', runCard));
+    document.body.appendChild(runCard);
+    for (let i = 0; i < 8; i += 1) {
+      document.body.appendChild(new FakeElement('p', { text: `Context paragraph number ${i} in English.` }));
+    }
+    translator = new CLT.content.PageTranslator();
+    await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive', merge: false });
+    await waitIdle(translator, 5000);
+    const runPendingBefore = translator.snapshot().progress.pending;
+
+    translator.dynamicEnabled = false;
+    // 框架把两个文本节点合成一个（inplace-run → inplace）
+    runCard.childNodes = [];
+    runCard.appendChild(new FakeElement('a', { text: 'Free shipping' }));
+    runCard.appendChild(makeTextNode(' for members only', runCard));
+    runCard.childNodes = [makeTextNode('Free shipping for members only', runCard)];
+    translator.onMutations([{ type: 'characterData', target: runCard.childNodes[0] }]);
+    await translator.translateDynamic();
+    check(
+      '模式变化时旧单元被作废并按新单元补翻',
+      runCard.textContent === '译:Free shipping for members only' &&
+        translator.snapshot().progress.pending === runPendingBefore - 1,
+      { text: runCard.textContent, pending: translator.snapshot().progress.pending }
+    );
+  } finally {
+    delete sandbox.IntersectionObserver;
+  }
+
+  /* 47. inplace-run 局部追加后只增量补翻未落地片段 */
+  resetPage();
+  const runHost = new FakeElement('p');
+  runHost.appendChild(new FakeElement('a', { text: 'Read the guide' }));
+  runHost.appendChild(makeTextNode(' before enabling dynamic content', runHost));
+  document.body.appendChild(runHost);
+  const linkTextNode = runHost.childNodes[0].childNodes[0];
+  const tailTextNode = runHost.childNodes[1];
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive', merge: false });
+  await waitIdle(translator);
+  const normalize = CLT.domRules.normalizeText;
+  check(
+    '前置：两个片段都已整句连译',
+    normalize(runHost.textContent) === '译:Read the guide 译: before enabling dynamic content',
+    normalize(runHost.textContent)
+  );
+
+  const runCallsBefore = state.translateCalls;
+  const linkApplied = linkTextNode.nodeValue;
+  const tailApplied = tailTextNode.nodeValue;
+  const appendedNode = makeTextNode(' and keep scrolling', runHost);
+  runHost.appendChild(appendedNode);
+  translator.dynamicEnabled = false;
+  translator.dynamicRoots.push(runHost);
+  await translator.translateDynamic();
+
+  check(
+    '已翻片段保持不动',
+    linkTextNode.nodeValue === linkApplied && tailTextNode.nodeValue === tailApplied,
+    [linkTextNode.nodeValue, tailTextNode.nodeValue]
+  );
+  check(
+    '新增片段被增量补翻（而不是整组跳过）',
+    normalize(appendedNode.nodeValue) === '译:and keep scrolling',
+    appendedNode.nodeValue
+  );
+  check(
+    '增量补翻只请求了新增片段',
+    state.translateCalls === runCallsBefore + 1,
+    state.translateCalls - runCallsBefore
+  );
+
+  /* 48. peers 之外的直接子元素不再被整组逻辑吞掉 */
+  resetPage();
+  const grid = new FakeElement('div', { className: 'grid' });
+  grid.__display = 'flex';
+  grid.__flexDirection = 'row';
+  const gridCardA = new FakeElement('div', { text: 'Grid card one in English.' });
+  const gridCardB = new FakeElement('div', { text: 'Grid card two in English.' });
+  const contentsWrap = new FakeElement('div');
+  contentsWrap.__display = 'contents';
+  const contentsPara = new FakeElement('p', { text: 'Wrapped paragraph in display contents.' });
+  contentsWrap.appendChild(contentsPara);
+  grid.appendChild(gridCardA);
+  grid.appendChild(gridCardB);
+  grid.appendChild(contentsWrap);
+  document.body.appendChild(grid);
+
+  const peerList = new FakeElement('ul');
+  peerList.appendChild(new FakeElement('li', { text: 'First list item in English.' }));
+  peerList.appendChild(new FakeElement('li', { text: 'Second list item in English.' }));
+  const extraSpan = new FakeElement('span', { text: 'Trailing note outside list items.' });
+  peerList.appendChild(extraSpan);
+  document.body.appendChild(peerList);
+
+  const peerSnap = CLT.pageCollector.collect(document.body, { mode: 'bilingual' });
+  const peerTexts = peerSnap.units.map((unit) => unit.text);
+  check(
+    'flex 行里 display:contents 包装层内的段落被收集',
+    peerTexts.includes('Wrapped paragraph in display contents.'),
+    peerTexts
+  );
+  check(
+    '列表里非 LI 的直接子元素被收集',
+    peerTexts.includes('Trailing note outside list items.'),
+    peerTexts
+  );
+
+  /* 49. no-units 早退后补做源语言：<html lang> 优先，检测器不可用也能翻 */
+  resetPage();
+  document.documentElement.setAttribute('lang', 'en');
+  const langProbe = new CLT.content.PageTranslator();
+  const detectorCalls = [];
+  const lateResolveSource = CLT.detector.resolveSource;
+  CLT.detector.resolveSource = async (sample) => {
+    detectorCalls.push(sample);
+    const err = CLT.engineErrors.create('E_NEED_USER_GESTURE', null);
+    return { ok: false, error: err.toJSON() };
+  };
+  try {
+    const emptyStart = await langProbe.start({ source: 'auto', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+    check('空页面 auto 仍是 no-units 早退', emptyStart.data.note === 'no-units', emptyStart.data.note);
+
+    langProbe.dynamicEnabled = false;
+    const lateCard = new FakeElement('div');
+    const lateCardTitle = new FakeElement('p', { text: 'Late rendered product title in English.' });
+    lateCard.appendChild(lateCardTitle);
+    document.body.appendChild(lateCard);
+    langProbe.dynamicRoots.push(lateCard);
+    await langProbe.translateDynamic();
+
+    check('检测器不可用时改用 <html lang> 判定源语言', langProbe.pairInfo.src === 'en', langProbe.pairInfo);
+    check(
+      '早退后新增卡片按 <html lang> 正常翻译',
+      hasTranslationAfter(lateCardTitle),
+      lateCardTitle.nextElementSibling && lateCardTitle.nextElementSibling.textContent
+    );
+    check('无需调用检测模型', detectorCalls.length === 0, detectorCalls.length);
+  } finally {
+    CLT.detector.resolveSource = lateResolveSource;
+    document.documentElement.removeAttribute('lang');
+  }
+
+  /* 50. 动态单轮字符截断后不丢尾：剩余内容留回队列，下一轮继续 */
+  resetPage();
+  const truncBase = new FakeElement('p', { text: 'Base paragraph before the feed grows.' });
+  document.body.appendChild(truncBase);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+  await waitIdle(translator);
+
+  translator.dynamicEnabled = false;
+  const longLine = 'Lorem ipsum dolor sit amet consectetur adipiscing elit. '.repeat(160);
+  const truncFeed = new FakeElement('div', { className: 'feed' });
+  const truncParas = [];
+  for (let i = 0; i < 3; i += 1) {
+    const paragraph = new FakeElement('p', { text: `${longLine} Segment ${i}.` });
+    truncFeed.appendChild(paragraph);
+    truncParas.push(paragraph);
+  }
+  document.body.appendChild(truncFeed);
+  translator.dynamicRoots.push(truncFeed);
+  await translator.translateDynamic();
+
+  const tailLanded = await waitFor(
+    () => truncParas.every((paragraph) => hasTranslationAfter(paragraph)),
+    5000
+  );
+  check(
+    '单轮字符截断后剩余内容仍被补翻（留回队列续排）',
+    tailLanded && !!translator.diag['dynamic-requeue'],
+    {
+      landed: truncParas.map((paragraph) => hasTranslationAfter(paragraph)),
+      requeue: translator.diag['dynamic-requeue']
+    }
+  );
+
+  /* 51. 动态卡片流按视口分流：屏外新卡片挂懒加载，滚入再翻 */
+  resetPage();
+  FakeIntersectionObserver.reset();
+  sandbox.IntersectionObserver = FakeIntersectionObserver;
+  try {
+    const feedBase = new FakeElement('p', { text: 'Base paragraph for the dynamic viewport split.' });
+    document.body.appendChild(feedBase);
+    translator = new CLT.content.PageTranslator();
+    await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+    await waitIdle(translator);
+
+    translator.dynamicEnabled = false;
+    const feedStream = new FakeElement('div', { className: 'feed-stream' });
+    const streamCards = [];
+    for (let i = 0; i < 10; i += 1) {
+      const paragraph = new FakeElement('p', { text: `Feed card ${i} rendered after the first screen.` });
+      feedStream.appendChild(paragraph);
+      streamCards.push(paragraph);
+    }
+    document.body.appendChild(feedStream);
+    translator.dynamicRoots.push(feedStream);
+    await translator.translateDynamic();
+
+    check(
+      '动态新增的屏外卡片挂进懒加载队列而不是立刻全量翻译',
+      translator.snapshot().progress.pending === 10 &&
+        streamCards.every((paragraph) => !hasTranslationAfter(paragraph)),
+      { pending: translator.snapshot().progress.pending, translated: translator.snapshot().stats.translated }
+    );
+
+    FakeIntersectionObserver.last().trigger();
+    const streamLanded = await waitFor(
+      () => streamCards.every((paragraph) => hasTranslationAfter(paragraph)),
+      5000
+    );
+    check(
+      '滚动进入视口后动态卡片按批补翻',
+      streamLanded && translator.snapshot().progress.pending === 0,
+      { landed: streamLanded, pending: translator.snapshot().progress.pending }
+    );
+  } finally {
+    delete sandbox.IntersectionObserver;
+  }
+
+  /* 52. 已翻双语块内的后代改写/追加 → 提升到块级重翻 */
+  resetPage();
+  const fixBlockP = new FakeElement('p');
+  const fixBlockLink = new FakeElement('a', { text: 'Old link' });
+  fixBlockP.appendChild(fixBlockLink);
+  fixBlockP.appendChild(makeTextNode(' and tail text', fixBlockP));
+  document.body.appendChild(fixBlockP);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+  await waitIdle(translator);
+  check(
+    '前置：双语块已翻译',
+    hasTranslationAfter(fixBlockP),
+    fixBlockP.nextElementSibling && fixBlockP.nextElementSibling.textContent
+  );
+  fixBlockLink.childNodes[0].nodeValue = 'Brand new link';
+  translator.onMutations([{ type: 'characterData', target: fixBlockLink.childNodes[0] }]);
+  await translator.translateDynamic();
+  check(
+    '已翻块内联文本被改写后整块重翻',
+    hasTranslationAfter(fixBlockP) &&
+      fixBlockP.nextElementSibling.textContent.includes('Brand new link') &&
+      document.querySelectorAll('[data-clt="tr"]').length === 1,
+    {
+      text: fixBlockP.nextElementSibling && fixBlockP.nextElementSibling.textContent,
+      nodes: document.querySelectorAll('[data-clt="tr"]').length
+    }
+  );
+  const fixBlockExtra = new FakeElement('a', { text: ' appended link' });
+  fixBlockP.appendChild(fixBlockExtra);
+  translator.onMutations([{ addedNodes: [fixBlockExtra], removedNodes: [], target: fixBlockP }]);
+  await translator.translateDynamic();
+  check(
+    '已翻块内追加子元素后整块重翻',
+    hasTranslationAfter(fixBlockP) &&
+      fixBlockP.nextElementSibling.textContent.includes('appended link') &&
+      document.querySelectorAll('[data-clt="tr"]').length === 1,
+    {
+      text: fixBlockP.nextElementSibling && fixBlockP.nextElementSibling.textContent,
+      nodes: document.querySelectorAll('[data-clt="tr"]').length
+    }
+  );
+
+  /* 53. 动态字符窗口被目标语言占满后，尾部内容仍要续翻 */
+  resetPage();
+  const fixTruncBase = new FakeElement('p', { text: 'Base paragraph before dynamic truncation.' });
+  document.body.appendChild(fixTruncBase);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+  await waitIdle(translator);
+  const fixTruncFeed = new FakeElement('div');
+  const fixZhLine = '这是用于占满动态字符窗口的目标语言文字段落，用来验证尾部内容是否会被丢弃。'.repeat(4);
+  for (let i = 0; i < 140; i += 1) {
+    fixTruncFeed.appendChild(new FakeElement('p', { text: fixZhLine + i }));
+  }
+  const fixTruncTail = new FakeElement('p', { text: 'Tail English paragraph beyond the dynamic window.' });
+  fixTruncFeed.appendChild(fixTruncTail);
+  document.body.appendChild(fixTruncFeed);
+  translator.dynamicRoots.push(fixTruncFeed);
+  await translator.translateDynamic();
+  const fixTruncLanded = await waitFor(() => hasTranslationAfter(fixTruncTail), 4000);
+  check(
+    '动态窗口被目标语言占满后尾部仍被续翻',
+    fixTruncLanded,
+    fixTruncTail.nextElementSibling && fixTruncTail.nextElementSibling.textContent
+  );
+  check(
+    '目标语言跳过单元不消耗动态预算',
+    translator.snapshot().stats.dynamicUnits === 1,
+    translator.snapshot().stats.dynamicUnits
+  );
+
+  /* 54. 动态懒加载单元计入动态预算并预留配额 */
+  resetPage();
+  FakeIntersectionObserver.reset();
+  sandbox.IntersectionObserver = FakeIntersectionObserver;
+  try {
+    const fixLazyBase = new FakeElement('p', { text: 'Base paragraph for dynamic lazy budget.' });
+    document.body.appendChild(fixLazyBase);
+    translator = new CLT.content.PageTranslator();
+    await translator.start({
+      source: 'en',
+      target: 'zh-Hans',
+      dynamic: false,
+      mode: 'bilingual',
+      merge: false,
+      maxDynamicUnits: 10
+    });
+    await waitIdle(translator);
+    const fixLazyFeed = new FakeElement('div');
+    const fixLazyCards = [];
+    for (let i = 0; i < 10; i += 1) {
+      const paragraph = new FakeElement('p', { text: 'Lazy dynamic card ' + i + ' in English.' });
+      fixLazyFeed.appendChild(paragraph);
+      fixLazyCards.push(paragraph);
+    }
+    document.body.appendChild(fixLazyFeed);
+    translator.dynamicRoots.push(fixLazyFeed);
+    await translator.translateDynamic();
+    check(
+      '前置：动态卡片挂懒加载并预留预算',
+      translator.snapshot().progress.pending === 10 &&
+        translator.dynamicLazyPending === 10 &&
+        translator.snapshot().stats.dynamicUnits === 0,
+      {
+        pending: translator.snapshot().progress.pending,
+        reserved: translator.dynamicLazyPending,
+        dynamicUnits: translator.snapshot().stats.dynamicUnits
+      }
+    );
+    const fixLazyExtra = new FakeElement('p', { text: 'Extra dynamic paragraph should hit budget.' });
+    document.body.appendChild(fixLazyExtra);
+    translator.dynamicRoots.push(fixLazyExtra);
+    await translator.translateDynamic();
+    check(
+      '预留中的懒加载动态单元占用动态预算',
+      translator.snapshot().note === 'dynamic-budget' && !hasTranslationAfter(fixLazyExtra),
+      { note: translator.snapshot().note, extra: fixLazyExtra.nextElementSibling && fixLazyExtra.nextElementSibling.textContent }
+    );
+    FakeIntersectionObserver.last().trigger();
+    const fixLazyLanded = await waitFor(() => fixLazyCards.every((item) => hasTranslationAfter(item)), 5000);
+    check(
+      '屏外动态卡片落地后计入动态预算',
+      fixLazyLanded &&
+        translator.snapshot().stats.dynamicUnits === 10 &&
+        translator.dynamicLazyPending === 0,
+      {
+        landed: fixLazyLanded,
+        dynamicUnits: translator.snapshot().stats.dynamicUnits,
+        reserved: translator.dynamicLazyPending
+      }
+    );
+  } finally {
+    delete sandbox.IntersectionObserver;
+  }
+
+  /* 55. 沉浸式已翻块的 class/style 变化不再反复登记动态根 */
+  resetPage();
+  const fixImmP = new FakeElement('p', { text: 'Immersive visibility settled paragraph.' });
+  document.body.appendChild(fixImmP);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive', merge: false });
+  await waitIdle(translator);
+  check('前置：沉浸式已就地替换', fixImmP.textContent === '译:Immersive visibility settled paragraph.', fixImmP.textContent);
+  translator.dynamicRoots.length = 0;
+  fixImmP.className = 'hovered';
+  translator.onMutations([{ type: 'attributes', target: fixImmP, attributeName: 'class' }]);
+  check(
+    '沉浸式已翻块 class 变更不再登记动态根',
+    !translator.dynamicRoots.includes(fixImmP),
+    translator.dynamicRoots.map((node) => node.tagName)
+  );
+
+  /* 56. 懒加载待翻属性遇到新属性时不能互相覆盖 */
+  resetPage();
+  FakeIntersectionObserver.reset();
+  sandbox.IntersectionObserver = FakeIntersectionObserver;
+  try {
+    const fixAttrVisible = new FakeElement('p', { text: 'Visible base paragraph for lazy attribute sync.' });
+    fixAttrVisible.__inViewport = true;
+    document.body.appendChild(fixAttrVisible);
+    for (let i = 0; i < 9; i += 1) {
+      document.body.appendChild(new FakeElement('p', { text: 'Offscreen paragraph ' + i + ' for attribute sync.' }));
+    }
+    const fixAttrBtn = new FakeElement('button');
+    fixAttrBtn.setAttribute('title', 'Old button title');
+    document.body.appendChild(fixAttrBtn);
+    translator = new CLT.content.PageTranslator();
+    await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+    await waitIdle(translator, 5000);
+    check(
+      '前置：按钮 title 挂在懒加载',
+      translator.snapshot().progress.pending === 10 && fixAttrBtn.getAttribute('title') === 'Old button title',
+      { pending: translator.snapshot().progress.pending, title: fixAttrBtn.getAttribute('title') }
+    );
+    fixAttrBtn.setAttribute('aria-label', 'Accessible button label');
+    translator.onMutations([{ type: 'attributes', target: fixAttrBtn, attributeName: 'aria-label' }]);
+    await translator.translateDynamic();
+    check(
+      '新增属性走本轮动态补翻，不被旧待翻属性顶掉',
+      fixAttrBtn.getAttribute('aria-label') === '译:Accessible button label',
+      fixAttrBtn.getAttribute('aria-label')
+    );
+    FakeIntersectionObserver.last().trigger();
+    const fixAttrLanded = await waitFor(
+      () => translator.snapshot().progress.pending === 0 && fixAttrBtn.getAttribute('title') === '译:Old button title',
+      3000
+    );
+    check(
+      '旧待翻属性滚入视口后正常翻译',
+      fixAttrLanded,
+      { title: fixAttrBtn.getAttribute('title'), pending: translator.snapshot().progress.pending }
+    );
+  } finally {
+    delete sandbox.IntersectionObserver;
+  }
+
+  /* 57. commonAncestorOf 跨 ShadowRoot 时退回宿主元素 */
+  const fixAncestorProbe = new CLT.content.PageTranslator();
+  const fixShadowHostWrap = new FakeElement('div');
+  const fixShadowHost = new FakeElement('div');
+  fixShadowHostWrap.appendChild(fixShadowHost);
+  document.body.appendChild(fixShadowHostWrap);
+  const fixShadowRoot = {
+    nodeType: 11,
+    host: fixShadowHost,
+    childNodes: [],
+    get children() {
+      return this.childNodes.filter((node) => node.nodeType === 1);
+    }
+  };
+  const fixShadowChild = new FakeElement('p');
+  fixShadowRoot.childNodes.push(fixShadowChild);
+  fixShadowChild.parentNode = fixShadowRoot;
+  check(
+    '共同祖先跨 ShadowRoot 退回宿主元素',
+    fixAncestorProbe.commonAncestorOf([fixShadowHost, fixShadowChild]) === fixShadowHost,
+    fixAncestorProbe.commonAncestorOf([fixShadowHost, fixShadowChild]) && fixAncestorProbe.commonAncestorOf([fixShadowHost, fixShadowChild]).tagName
+  );
+
+  /* 58. 合并组部分失败时动态预算按实际落地数计数 */
+  resetPage();
+  const fixMergeBase = new FakeElement('p', { text: 'Base paragraph for dynamic merge accounting.' });
+  document.body.appendChild(fixMergeBase);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
+  await waitIdle(translator);
+  const fixMergeParas = ['Dyn short one.', 'Dyn short two.', 'Dyn short three.'].map((text) => {
+    const paragraph = new FakeElement('p', { text });
+    document.body.appendChild(paragraph);
+    return paragraph;
+  });
+  state.failOn = 'Dyn short two.';
+  state.failCode = 'E_TRANSLATE_FAILED';
+  state.translateImpl = (text) => (text.includes('\uE200') ? 'broken merge output' : '译:' + text);
+  for (const paragraph of fixMergeParas) translator.dynamicRoots.push(paragraph);
+  await translator.translateDynamic();
+  state.failOn = null;
+  state.failCode = null;
+  state.translateImpl = null;
+  const fixMergeSnap = translator.snapshot();
+  check(
+    '合并组部分失败时动态预算只计实际落地单元',
+    fixMergeSnap.stats.dynamicUnits === 2 && fixMergeSnap.diag.dynamic.handled === 2,
+    {
+      dynamicUnits: fixMergeSnap.stats.dynamicUnits,
+      handled: fixMergeSnap.diag.dynamic && fixMergeSnap.diag.dynamic.handled,
+      translated: fixMergeSnap.stats.translated,
+      failed: fixMergeSnap.stats.failed
+    }
+  );
+
+  /* 59. 包装子树内的嵌套自定义元素延迟 attachShadow 后也要补挂监听 */
+  resetPage();
+  const fixLateWrap = new FakeElement('div');
+  const fixNestedWidget = new FakeElement('my-widget');
+  fixLateWrap.appendChild(fixNestedWidget);
+  document.body.appendChild(fixLateWrap);
+  sandbox.MutationObserver = FakeMutationObserver;
+  try {
+    translator = new CLT.content.PageTranslator();
+    await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual' });
+    const fixNestedRoot = makeShadowRoot();
+    fixNestedRoot.host = fixNestedWidget;
+    fixNestedWidget.shadowRoot = fixNestedRoot;
+    translator.watchLateShadowRoots(fixLateWrap);
+    await new Promise((resolve) => setTimeout(resolve, CLT.LIMITS.PAGE_SHADOW_SWEEP_DELAY_MS + 60));
+    check(
+      '包装子树内的嵌套自定义元素延迟 attachShadow 后也被补挂监听',
+      translator.observer.targets.filter((entry) => entry.target === fixNestedRoot).length === 1,
+      translator.observer.targets.length
+    );
+    translator.restore();
+  } finally {
+    delete sandbox.MutationObserver;
+  }
+
+  /* 60. 框架在观察器看不到的时候改写已翻节点，重新入队后要重新翻译 */
+  resetPage();
+  const fixDetachedP = new FakeElement('p', { text: 'Skeleton placeholder text.' });
+  const fixDetachedBtn = new FakeElement('button');
+  fixDetachedBtn.setAttribute('title', 'Skeleton title');
+  document.body.appendChild(fixDetachedP);
+  document.body.appendChild(fixDetachedBtn);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'immersive', merge: false });
+  await waitIdle(translator);
+  check(
+    '前置：骨架文本与属性已翻译',
+    fixDetachedP.textContent === '译:Skeleton placeholder text.' && fixDetachedBtn.getAttribute('title') === '译:Skeleton title',
+    { text: fixDetachedP.textContent, title: fixDetachedBtn.getAttribute('title') }
+  );
+  // 模拟节点脱离文档后框架直接改数据/属性（MutationObserver 收不到），再插回 DOM
+  fixDetachedP.childNodes[0].nodeValue = 'Hydrated real product title.';
+  fixDetachedBtn.setAttribute('title', 'Hydrated title');
+  translator.dynamicRoots.push(fixDetachedP);
+  translator.dynamicRoots.push(fixDetachedBtn);
+  await translator.translateDynamic();
+  check(
+    '离屏改写后的文本节点重新翻译（旧快照不复活）',
+    fixDetachedP.textContent === '译:Hydrated real product title.',
+    fixDetachedP.textContent
+  );
+  check(
+    '离屏改写后的属性重新翻译',
+    fixDetachedBtn.getAttribute('title') === '译:Hydrated title',
+    fixDetachedBtn.getAttribute('title')
+  );
+
+  /* 61. 语义化显隐展开的大容器不受 PAGE_VISIBILITY_MAX_CHILDREN 限制 */
+  resetPage();
+  const fixBigHidden = new FakeElement('div', { className: 'big-panel' });
+  fixBigHidden.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < CLT.LIMITS.PAGE_VISIBILITY_MAX_CHILDREN + 5; i += 1) {
+    fixBigHidden.appendChild(new FakeElement('p', { text: 'Panel item ' + i + ' in English.' }));
+  }
+  document.body.appendChild(fixBigHidden);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: false, mode: 'bilingual', merge: false });
+  await waitIdle(translator);
+  translator.dynamicEnabled = false;
+  translator.dynamicRoots.length = 0;
+  fixBigHidden.setAttribute('aria-hidden', 'false');
+  translator.onMutations([{ type: 'attributes', target: fixBigHidden, attributeName: 'aria-hidden' }]);
+  check(
+    'aria-hidden 展开的大容器仍登记为变更根',
+    translator.dynamicRoots.includes(fixBigHidden),
+    translator.dynamicRoots.map((node) => node.tagName)
+  );
+
+  /* 62. 首次扫描时已存在的自定义元素宿主，后续才 attachShadow 并渲染商品 → 自动补挂并补翻 */
+  resetPage();
+  document.documentElement.setAttribute('lang', 'id');
+  class LateShadowRoot {
+    constructor() {
+      this.nodeType = 11;
+      this.host = null;
+      this.childNodes = [];
+      this.isConnected = true;
+    }
+    get children() {
+      return this.childNodes.filter((node) => node.nodeType === 1);
+    }
+    appendChild(child) {
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    }
+    insertBefore(node, reference) {
+      const index = reference ? this.childNodes.indexOf(reference) : -1;
+      node.parentNode = this;
+      if (index === -1) this.childNodes.push(node);
+      else this.childNodes.splice(index, 0, node);
+      return node;
+    }
+    removeChild(child) {
+      const index = this.childNodes.indexOf(child);
+      if (index >= 0) this.childNodes.splice(index, 1);
+      child.parentNode = null;
+      child.isConnected = false;
+      return child;
+    }
+    find(predicate, out) {
+      for (const kid of this.children) {
+        if (predicate(kid)) out.push(kid);
+        kid.find(predicate, out);
+      }
+      return out;
+    }
+    querySelectorAll(selector) {
+      const parts = String(selector).split(',').map((part) => part.trim()).filter(Boolean);
+      return this.find((node) => parts.some((part) => matchesSimpleSelector(node, part)), []);
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null;
+    }
+  }
+  const lateFooter = new FakeElement('p', { text: '© 2026 Tokopedia. All rights reserved.' });
+  document.body.appendChild(lateFooter);
+  const lateHost = new FakeElement('tokopedia-app');
+  document.body.appendChild(lateHost);
+  sandbox.MutationObserver = FakeMutationObserver;
+  try {
+    translator = new CLT.content.PageTranslator();
+    await translator.start({ source: 'auto', target: 'zh-Hans', dynamic: true, mode: 'bilingual', merge: false });
+    await waitIdle(translator);
+    check(
+      '前置：既有自定义元素宿主已登记为 shadow 候选',
+      translator.shadowCandidates.has(lateHost),
+      translator.shadowCandidates.size
+    );
+    check(
+      '观察器根为 documentElement（body 被整体替换时仍有效）',
+      translator.observer.targets.some((entry) => entry.target === document.documentElement),
+      translator.observer.targets.length
+    );
+
+    const lateRoot = new LateShadowRoot();
+    lateRoot.host = lateHost;
+    lateHost.shadowRoot = lateRoot;
+    const lateCard = new FakeElement('div');
+    const lateTitle = new FakeElement('p', { text: 'Wireless Headphones Original Product' });
+    lateCard.appendChild(lateTitle);
+    lateRoot.appendChild(lateCard);
+
+    const lateAdopted = await waitFor(() => hasTranslationAfter(lateTitle), 3000);
+    check(
+      '迟挂 shadowRoot 的既有宿主被自动补挂监听并补翻（无需再次点击）',
+      lateAdopted &&
+        translator.observer.targets.some((entry) => entry.target === lateRoot) &&
+        !translator.shadowCandidates.has(lateHost),
+      {
+        adopted: lateAdopted,
+        observes: translator.observer.targets.some((entry) => entry.target === lateRoot),
+        candidates: translator.shadowCandidates.size
+      }
+    );
+    check(
+      'shadow 内商品标题译文正确',
+      hasTranslationAfter(lateTitle) && lateTitle.nextElementSibling.textContent === '译:Wireless Headphones Original Product',
+      lateTitle.nextElementSibling && lateTitle.nextElementSibling.textContent
+    );
+    check(
+      '补挂时记录 shadow-adopt 诊断',
+      !!translator.diag['shadow-adopt'] && translator.diag['shadow-adopt'].hosts >= 1,
+      translator.diag['shadow-adopt']
+    );
+    translator.restore();
+    check(
+      'restore 清理候选表与观察器',
+      translator.observer === null && translator.shadowCandidates.size === 0,
+      { observer: !!translator.observer, candidates: translator.shadowCandidates.size }
+    );
+  } finally {
+    delete sandbox.MutationObserver;
+  }
+
+  /* 63. 动态插入的宿主超过一次性 sweep 延迟后才 attachShadow，持久复查仍能补挂并补翻 */
+  resetPage();
+  document.documentElement.setAttribute('lang', 'id');
+  document.body.appendChild(new FakeElement('p', { text: '© 2026 Tokopedia. All rights reserved.' }));
+  sandbox.MutationObserver = FakeMutationObserver;
+  try {
+    translator = new CLT.content.PageTranslator();
+    await translator.start({ source: 'auto', target: 'zh-Hans', dynamic: true, mode: 'bilingual', merge: false });
+    await waitIdle(translator);
+
+    const lateGrid = new FakeElement('tokopedia-grid');
+    document.body.appendChild(lateGrid);
+    translator.onMutations([{ type: 'childList', target: document.body, addedNodes: [lateGrid], removedNodes: [] }]);
+    check(
+      '动态插入的自定义元素也进入持久候选表',
+      translator.shadowCandidates.has(lateGrid),
+      translator.shadowCandidates.size
+    );
+    // 等到一次性延迟补挂（250ms）和这一轮动态补翻（400ms）都结束后，再挂 shadowRoot
+    await new Promise((resolve) => setTimeout(resolve, CLT.LIMITS.PAGE_SHADOW_SWEEP_DELAY_MS + 400));
+    check(
+      '一次性延迟队列已结束但候选仍保留',
+      translator.shadowCandidates.has(lateGrid) && !lateGrid.shadowRoot,
+      translator.shadowCandidates.size
+    );
+
+    const gridRoot = new LateShadowRoot();
+    gridRoot.host = lateGrid;
+    lateGrid.shadowRoot = gridRoot;
+    const gridCard = new FakeElement('div');
+    const gridTitle = new FakeElement('p', { text: 'Search result product title after data arrives.' });
+    gridCard.appendChild(gridTitle);
+    gridRoot.appendChild(gridCard);
+
+    const pollAdopted = await waitFor(() => hasTranslationAfter(gridTitle), 3000);
+    check(
+      '超过延迟窗口才挂载的 shadowRoot 由持久复查补挂并补翻',
+      pollAdopted &&
+        translator.observer.targets.some((entry) => entry.target === gridRoot) &&
+        translator.snapshot().stats.dynamicUnits >= 1,
+      {
+        adopted: pollAdopted,
+        observes: translator.observer.targets.some((entry) => entry.target === gridRoot),
+        dynamicUnits: translator.snapshot().stats.dynamicUnits,
+        candidates: translator.shadowCandidates.size
+      }
+    );
+    check(
+      '持久复查补翻的标题译文正确',
+      hasTranslationAfter(gridTitle) && gridTitle.nextElementSibling.textContent === '译:Search result product title after data arrives.',
+      gridTitle.nextElementSibling && gridTitle.nextElementSibling.textContent
+    );
+    translator.restore();
+  } finally {
+    delete sandbox.MutationObserver;
+  }
+
+  /* 64. ShadowRoot 直挂文本节点（没有 parentElement）也能原地替换 */
+  resetPage();
+  document.documentElement.setAttribute('lang', 'id');
+  const bareHost = new FakeElement('tokopedia-banner');
+  const bareRoot = new LateShadowRoot();
+  bareRoot.host = bareHost;
+  bareHost.shadowRoot = bareRoot;
+  const bareText = makeTextNode('Direct text inside shadow root banner', bareRoot);
+  bareRoot.childNodes.push(bareText);
+  document.body.appendChild(bareHost);
+  sandbox.MutationObserver = FakeMutationObserver;
+  try {
+    translator = new CLT.content.PageTranslator();
+    await translator.start({ source: 'en', target: 'zh-Hans', dynamic: true, mode: 'immersive', merge: false });
+    await waitIdle(translator);
+    check(
+      'ShadowRoot 直挂文本节点被收集并原地翻译',
+      bareText.nodeValue === '译:Direct text inside shadow root banner',
+      bareText.nodeValue
+    );
+    translator.restore();
+  } finally {
+    delete sandbox.MutationObserver;
+  }
+
+  /* 65. 页面根 <html translate="no">（Tokopedia）不再阻断动态补翻；内部 translate=no 仍生效 */
+  resetPage();
+  document.documentElement.setAttribute('lang', 'id');
+  document.documentElement.setAttribute('translate', 'no');
+  try {
+    const tpFooter = new FakeElement('p', { text: '© 2026 Tokopedia. All rights reserved.' });
+    const tpGrid = new FakeElement('div');
+    document.body.appendChild(tpFooter);
+    document.body.appendChild(tpGrid);
+    translator = new CLT.content.PageTranslator();
+    await translator.start({ source: 'auto', target: 'zh-Hans', dynamic: true, mode: 'bilingual', merge: false });
+    await waitIdle(translator);
+    check(
+      'html translate=no 时首屏正常收集（不再靠文本兜底绕过）',
+      hasTranslationAfter(tpFooter) &&
+        translator.snapshot().diag.collect.fallbackUsed === false &&
+        translator.snapshot().stats.translated === 1,
+      { fallback: translator.snapshot().diag.collect.fallbackUsed, stats: translator.snapshot().stats }
+    );
+
+    const tpCards = [];
+    for (let i = 0; i < 4; i += 1) {
+      const card = new FakeElement('div');
+      const para = new FakeElement('p', { text: 'Dynamic product title ' + i + ' from Tokopedia API' });
+      card.appendChild(para);
+      tpCards.push(card);
+    }
+    const noCard = new FakeElement('div');
+    const noPara = new FakeElement('p', { text: 'This notice must never be translated.' });
+    noPara.setAttribute('translate', 'no');
+    noCard.appendChild(noPara);
+    tpCards.push(noCard);
+    for (const card of tpCards) tpGrid.appendChild(card);
+    translator.onMutations([{ type: 'childList', target: tpGrid, addedNodes: tpCards, removedNodes: [] }]);
+    const tpLanded = await waitFor(
+      () => tpCards.slice(0, 4).every((card) => hasTranslationAfter(card.children[0])),
+      3000
+    );
+    // runDynamicUnits 每个单元落地后都会 yieldToMain，等 mark('dynamic') 写完再断言
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    check(
+      'html translate=no 时动态新增的商品文本被自动补翻',
+      tpLanded &&
+        translator.snapshot().diag.dynamic &&
+        translator.snapshot().diag.dynamic.collected === 4,
+      {
+        landed: tpLanded,
+        dynamic: translator.snapshot().diag.dynamic || null,
+        first: tpCards[0].children[0].nextElementSibling && tpCards[0].children[0].nextElementSibling.textContent
+      }
+    );
+    check(
+      '后代元素上的 translate=no 仍被尊重',
+      !hasTranslationAfter(noPara),
+      noPara.nextElementSibling && noPara.nextElementSibling.textContent
+    );
+    translator.restore();
+  } finally {
+    document.documentElement.removeAttribute('translate');
+  }
+
+  /* 66. 页面根 <body translate="no"> 同样不阻断整页与动态翻译 */
+  resetPage();
+  document.documentElement.setAttribute('lang', 'id');
+  document.body.setAttribute('translate', 'no');
+  try {
+    const bodyFoot = new FakeElement('p', { text: 'Footer copyright text on body translate no page.' });
+    document.body.appendChild(bodyFoot);
+    translator = new CLT.content.PageTranslator();
+    await translator.start({ source: 'auto', target: 'zh-Hans', dynamic: true, mode: 'bilingual', merge: false });
+    await waitIdle(translator);
+    check(
+      'body translate=no 时首屏正常翻译',
+      hasTranslationAfter(bodyFoot) && translator.snapshot().diag.collect.fallbackUsed === false,
+      { translated: translator.snapshot().stats.translated, fallback: translator.snapshot().diag.collect.fallbackUsed }
+    );
+    const bodyLate = new FakeElement('p', { text: 'Late product info on body translate no page.' });
+    document.body.appendChild(bodyLate);
+    translator.onMutations([{ type: 'childList', target: document.body, addedNodes: [bodyLate], removedNodes: [] }]);
+    const bodyLateLanded = await waitFor(() => hasTranslationAfter(bodyLate), 3000);
+    check('body translate=no 时动态内容仍自动补翻', bodyLateLanded, bodyLate.nextElementSibling && bodyLate.nextElementSibling.textContent);
+    translator.restore();
+  } finally {
+    document.body.removeAttribute('translate');
+  }
+
+  /* 67. 双语对照全局统一：控件/表格/叶子都保留原文并插入译文（不再混入原地替换） */
+  resetPage();
+  document.documentElement.setAttribute('lang', 'en');
+  const uniNav = new FakeElement('nav');
+  const uniLink = new FakeElement('a', { text: 'Pull requests' });
+  uniNav.appendChild(uniLink);
+  const uniBtn = new FakeElement('button', { text: 'Sign in' });
+  const uniRow = new FakeElement('tr');
+  const uniCell = new FakeElement('td', { text: 'Status' });
+  uniRow.appendChild(uniCell);
+  const uniHost = new FakeElement('div');
+  uniHost.appendChild(new FakeElement('p', { text: 'Intro paragraph inside host.' }));
+  const uniLeaf = new FakeElement('span', { text: 'Product title leaf text' });
+  uniHost.appendChild(uniLeaf);
+  document.body.appendChild(uniNav);
+  document.body.appendChild(uniBtn);
+  document.body.appendChild(uniRow);
+  document.body.appendChild(uniHost);
+
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: true, mode: 'bilingual', merge: false });
+  await waitIdle(translator);
+  check(
+    '双语统一：导航链接/按钮保留原文并插入行内译文',
+    uniLink.textContent.startsWith('Pull requests') &&
+      translationNodesIn(uniLink).length === 1 &&
+      translationNodesIn(uniLink)[0].getAttribute('data-clt-mode') === 'inline' &&
+      translationNodesIn(uniLink)[0].textContent === '译:Pull requests' &&
+      uniBtn.textContent.startsWith('Sign in') &&
+      translationNodesIn(uniBtn).length === 1 &&
+      translationNodesIn(uniBtn)[0].textContent === '译:Sign in',
+    { link: uniLink.textContent, button: uniBtn.textContent }
+  );
+  check(
+    '双语统一：短文本单元格与叶子 span 保留原文并插入双语译文',
+    uniCell.textContent.startsWith('Status') &&
+      translationNodesIn(uniCell).length === 1 &&
+      translationNodesIn(uniCell)[0].getAttribute('data-clt-mode') === 'inside' &&
+      uniLeaf.textContent.startsWith('Product title leaf text') &&
+      translationNodesIn(uniLeaf).length === 1 &&
+      translationNodesIn(uniLeaf)[0].textContent === '译:Product title leaf text',
+    { cell: uniCell.textContent, leaf: uniLeaf.textContent }
+  );
+  check(
+    '双语统一：整页没有原地替换文本（inplace=0，原文全部保留）',
+    translator.snapshot().stats.inplace === 0 &&
+      translator.snapshot().stats.inline >= 2 &&
+      document.body.textContent.includes('Pull requests') &&
+      document.body.textContent.includes('Product title leaf text'),
+    translator.snapshot().stats
+  );
+
+  const uniDynBtn = new FakeElement('button', { text: 'Add to cart' });
+  document.body.appendChild(uniDynBtn);
+  translator.dynamicRoots.push(uniDynBtn);
+  await translator.translateDynamic();
+  check(
+    '双语统一：动态新增控件同样保留原文并插入行内译文',
+    uniDynBtn.textContent.startsWith('Add to cart') &&
+      translationNodesIn(uniDynBtn).length === 1 &&
+      translationNodesIn(uniDynBtn)[0].getAttribute('data-clt-mode') === 'inline' &&
+      translationNodesIn(uniDynBtn)[0].textContent === '译:Add to cart',
+    uniDynBtn.textContent
+  );
+  translator.restore();
+  check(
+    '双语统一：restore 后控件原文完整且无译文节点残留',
+    uniLink.textContent === 'Pull requests' &&
+      uniBtn.textContent === 'Sign in' &&
+      uniCell.textContent === 'Status' &&
+      uniLeaf.textContent === 'Product title leaf text' &&
+      document.querySelectorAll('[data-clt="tr"]').length === 0,
+    { link: uniLink.textContent, nodes: document.querySelectorAll('[data-clt="tr"]').length }
+  );
+
+  /* 沉浸式模式仍然逐字原地替换，不受双语统一改动影响 */
+  resetPage();
+  document.documentElement.setAttribute('lang', 'en');
+  const immBtn = new FakeElement('button', { text: 'Sign in' });
+  const immLink = new FakeElement('a', { text: 'Pull requests' });
+  document.body.appendChild(immBtn);
+  document.body.appendChild(immLink);
+  translator = new CLT.content.PageTranslator();
+  await translator.start({ source: 'en', target: 'zh-Hans', dynamic: true, mode: 'immersive', merge: false });
+  await waitIdle(translator);
+  check(
+    '沉浸式模式仍原地替换控件文本且不插入译文节点',
+    immBtn.textContent === '译:Sign in' &&
+      immLink.textContent === '译:Pull requests' &&
+      document.querySelectorAll('[data-clt="tr"]').length === 0 &&
+      translator.snapshot().stats.inplace === 2,
+    { button: immBtn.textContent, link: immLink.textContent, stats: translator.snapshot().stats }
+  );
+  translator.restore();
 
   let failed = 0;
   for (const item of results) {
