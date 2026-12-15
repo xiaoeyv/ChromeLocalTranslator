@@ -4,15 +4,15 @@
 
 ![Platform](https://img.shields.io/badge/Chrome-128%2B-4285F4?logo=googlechrome&logoColor=white)
 ![Manifest](https://img.shields.io/badge/Manifest-V3-blue)
-![Version](https://img.shields.io/badge/version-1.1.0-blue)
-![ZIP](https://img.shields.io/badge/ZIP-101%20KB-informational)
+![Version](https://img.shields.io/badge/version-1.2.0-blue)
+![ZIP](https://img.shields.io/badge/ZIP-208%20KB-informational)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-orange)
 ![Host permissions](https://img.shields.io/badge/host%20permissions-0-brightgreen)
-![Tests](https://img.shields.io/badge/tests-366%20passed-success)
+![Tests](https://img.shields.io/badge/tests-940%20passed-success)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![CI](https://github.com/xiaoeyv/ChromeLocalTranslator/actions/workflows/ci.yml/badge.svg)
 
-纯原生 JavaScript（Manifest V3）+ **零构建、零第三方依赖**，安装包约 86 KB。
+纯原生 JavaScript（Manifest V3）+ **零构建、零第三方依赖**，安装包约 208 KB。
 翻译调用浏览器内置 `Translator` / `LanguageDetector`，不接入任何云端翻译 API。
 
 支持桌面版 Chrome 128+（`minimum_chrome_version` 已写入 manifest）。138+ 使用原生全局 `Translator` / `LanguageDetector`；128–137 通过 `engine/api.js` 适配实验版 `window.ai` 通道。
@@ -63,7 +63,7 @@
 
 模型下载必须由**扩展页面里的真实点击**触发（用户激活要求），入口固定在 Options：
 
-1. 打开设置页（Popup 右上角图标 / 页脚链接）。
+1. 打开设置页（Popup 右上角三点菜单 →「偏好设置与模型管理」）。
 2. 「语言模型」里选语言对（默认 `English → 简体中文`），点 **下载模型**，等进度条到 100%。
 3. 整页翻译的「自动检测」优先读取页面的 `<html lang>` / 单元 `[lang]`，不依赖置信度；只有页面未声明语言时才回退到 **语言检测模型**（划词翻译仍用检测模型）。
 4. 之后在任意 HTTPS 页面选中文本 → 右键 →「翻译选中文本（ChromeLocal）」即可离线翻译。
