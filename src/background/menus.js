@@ -19,7 +19,7 @@
       chrome.contextMenus.create(
         {
           id: MENU_IDS.TRANSLATE_SELECTION,
-          title: '翻译选中文本（ChromeLocal）',
+          title: '翻译选中文本（Xlate-X）',
           contexts: ['selection']
         },
         () => {

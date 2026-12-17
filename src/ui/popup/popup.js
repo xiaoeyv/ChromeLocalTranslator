@@ -17,6 +17,7 @@
 
   const { MSG_TYPES, ERROR_CODES } = CLT;
   const $ = (id) => document.getElementById(id);
+  const tr = (key) => (CLT.I18N ? CLT.I18N.t(key) : key);
 
   const ui = {
     source: $('source-lang'),
@@ -88,10 +89,13 @@
 
     ui.translate.disabled = ctx.busy || running || !ctx.pageOk;
     ui.translate.textContent = ctx.busy
-      ? '准备中…'
+      ? (CLT.currentLanguage === 'zh' ? '准备中…' : 'Preparing…')
       : running
-        ? `翻译中 ${state.progress.done}/${state.progress.total}`
-        : '翻译当前页面';
+        ? (CLT.currentLanguage === 'zh'
+            ? `翻译中 ${state.progress.done}/${state.progress.total}`
+            : `Translating ${state.progress.done}/${state.progress.total}`)
+        : tr('ui.translatePage');
+    ui.restore.textContent = tr('ui.restore');
 
     ui.restore.disabled = !state || state.status === 'idle';
   }
@@ -340,6 +344,7 @@
     if (res.ok) {
       ctx.settings = { ...CLT.DEFAULT_SETTINGS, ...res.data };
     }
+    if (CLT.I18N) CLT.I18N.apply(document, ctx.settings.language);
     renderSourceLang();
     ui.target.textContent = CLT.getLanguage(ctx.settings.targetLang).label;
 
@@ -366,7 +371,7 @@
       if (!support.ok) {
         setStatus(support.text, 'danger');
       } else if (!environmentSupported()) {
-        setStatus('当前环境不支持内置翻译 API（需要 Chrome 128+）', 'danger');
+        setStatus('当前环境不支持内置翻译 API（需要桌面版 Chrome 138+）', 'danger');
       } else {
         setStatus(support.text);
       }

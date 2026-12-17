@@ -18,6 +18,7 @@
 
   const ui = {
     version: $('version'),
+    language: $('ui-language'),
     translator: $('env-translator'),
     detector: $('env-detector'),
     secure: $('env-secure'),
@@ -207,14 +208,14 @@
     const match = navigator.userAgent.match(/Chrome\/(\d+)/);
     const major = match ? Number(match[1]) : 0;
     if (major) {
-      const enough = major >= 128;
+      const enough = major >= 138;
       setText(ui.browser, `Chrome ${major}`, enough ? 'ok' : 'warn');
     } else {
       setText(ui.browser, '未知', 'warn');
     }
 
     if (!capabilities.translator && !capabilities.detector) {
-      ui.note.textContent = '当前环境无法使用：需要 Chrome 128+ 桌面版（138+ 原生 API，128–137 实验 API）。';
+      ui.note.textContent = '当前环境无法使用：需要桌面版 Chrome 138+。';
     } else {
       ui.note.textContent = 'API 可用。在下方「语言模型」下载模型使用。';
     }
@@ -291,6 +292,8 @@
   }
 
   function applySettings(settings) {
+    if (ui.language) ui.language.value = settings.language === 'zh' ? 'zh' : 'en';
+    if (CLT.I18N) CLT.I18N.apply(document, settings.language);
     ui.source.value = settings.sourceLang || 'auto';
     if (ui.source.value !== (settings.sourceLang || 'auto')) ui.source.value = 'auto';
 
@@ -330,6 +333,7 @@
 
   function readForm() {
     return {
+      language: ui.language ? ui.language.value : 'en',
       sourceLang: ui.source.value,
       targetLang: ui.target.value,
       defaultMode: ui.defaultMode.value,
@@ -356,6 +360,7 @@
       return;
     }
     ctx.settings = res.data.settings;
+    if (CLT.I18N) CLT.I18N.apply(document, ctx.settings.language);
     applyRateLimitToEngine(ctx.settings);
     renderStats();
     flashSave('已保存');
@@ -862,6 +867,11 @@
     setupBatchDownload();
 
     bindPersistControls();
+    if (ui.language) {
+      ui.language.addEventListener('change', () => {
+        CLT.I18N.apply(document, ui.language.value);
+      });
+    }
     setupAutoPrompt();
 
     ui.target.addEventListener('change', () => {

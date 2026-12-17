@@ -592,13 +592,18 @@ function namedError(name, message) {
       aiApi.isQuotaError({ name: 'TypeError' }) === false
   );
 
-  /* ---------- 8.7 Mock A/B：现代通道与旧版实验通道 ---------- */
+  /* ---------- 8.7 现代通道与已移除的旧版通道 ---------- */
   const savedTranslator = sandbox.Translator;
   const savedDetector = sandbox.LanguageDetector;
 
   state.availability = 'downloadable';
   check('现代 availability() 走统一接口', (await aiApi.checkAvailability('en', 'zh')) === 'downloadable');
   state.availability = 'available';
+  state.detectorStatus = 'available';
+  check(
+    '现代 detector availability() 走统一接口',
+    (await aiApi.checkDetectorAvailability(['id'])) === 'available'
+  );
 
   delete sandbox.Translator;
   delete sandbox.LanguageDetector;
@@ -619,37 +624,21 @@ function namedError(name, message) {
     }
   };
 
-  check('旧版窗口对象被识别为 legacy 通道', aiApi.getRawApi().type === 'legacy');
-  check('legacy 支持检测', aiApi.translatorSupported() && aiApi.detectorSupported());
-  check('legacy capabilities(after-download) → downloadable', (await aiApi.checkAvailability('id', 'zh')) === 'downloadable');
-  check('legacy capabilities(readily) → available', (await aiApi.checkDetectorAvailability()) === 'available');
-
-  const progressValues = [];
-  const legacyWrapper = await aiApi.createTranslator({
-    sourceLanguage: 'id',
-    targetLanguage: 'zh',
-    onProgress: (loaded) => progressValues.push(loaded)
-  });
-  check('legacy wrapper.translate 可用', (await legacyWrapper.translate('halo')) === '旧:halo');
-  const streamed = [];
-  await legacyWrapper.translateStreaming('dunia', (chunk) => streamed.push(chunk));
-  check('无流式能力时降级为单次 translate', streamed.length === 1 && streamed[0] === '旧:dunia');
-
-  const legacyDetector = await aiApi.createDetector({});
-  const legacyDetection = aiApi.normalizeDetectionResults(await legacyDetector.detect('halo dunia'));
-  check('legacy detector.detect 结果归一化', legacyDetection[0].detectedLanguage === 'id');
+  check(
+    'Chrome 128–137 的 window.ai 通道不再被识别',
+    aiApi.getRawApi() === null && !aiApi.translatorSupported() && !aiApi.detectorSupported()
+  );
+  check(
+    '仅存在 window.ai 时 availability 返回 unavailable',
+    (await aiApi.checkAvailability('id', 'zh')) === 'unavailable' &&
+      (await aiApi.checkDetectorAvailability()) === 'unavailable'
+  );
+  delete sandbox.ai;
+  sandbox.Translator = savedTranslator;
+  sandbox.LanguageDetector = savedDetector;
 
   /* ---------- 8.8 真实环境小坑：方向 / 流式块 / 检测字段 ---------- */
   check('旧区域标签 id_ID 归一为 id', aiApi.languageTagCandidates('id_ID').includes('id'));
-
-  sandbox.ai.translator.capabilities = async () => ({
-    available: 'no',
-    languageAvailable: async (a, b) => (a === 'zh' && b === 'id' ? 'after-download' : 'no')
-  });
-  check(
-    'legacy languageAvailable 参数顺序兜底',
-    (await aiApi.checkAvailability('id', 'zh')) === 'downloadable'
-  );
 
   const cumulativeRaw = {
     translateStreaming() {
@@ -680,36 +669,19 @@ function namedError(name, message) {
     (await aiApi.translate(cumulativeRaw, 'x')) === '你好世界'
   );
 
-  const legacyDetections = aiApi.normalizeDetectionResults([
-    { language: 'in', score: 0.8 },
-    { lang: 'en', probability: 0.9 }
+  const modernDetections = aiApi.normalizeDetectionResults([
+    { detectedLanguage: 'id', confidence: 0.8 },
+    { detectedLanguage: 'en', confidence: 0.9 }
   ]);
   check(
-    '旧版检测字段与排序归一化',
-    legacyDetections[0].detectedLanguage === 'en' && legacyDetections[1].detectedLanguage === 'id',
-    legacyDetections
+    '检测结果按置信度降序归一化',
+    modernDetections[0].detectedLanguage === 'en' && modernDetections[1].detectedLanguage === 'id',
+    modernDetections
   );
-
-  sandbox.ai.languageDetector.capabilities = async () => ({
-    available: 'no',
-    languageAvailable: async (tag) => (tag === 'id' ? 'readily' : 'no')
-  });
-  check(
-    'legacy detector languageAvailable 兜底',
-    (await aiApi.checkDetectorAvailability(['id'])) === 'available'
-  );
-
-  sandbox.ai.translator.capabilities = undefined;
-  sandbox.ai.translator.canTranslate = async () => true;
-  check('legacy canTranslate(true) → available', (await aiApi.checkAvailability('id', 'zh')) === 'available');
 
   check('DOMException 形态的 QuotaExceededError', aiApi.isQuotaExceededError(new DOMException('', 'QuotaExceededError')) === true);
   check('name 形态的 QuotaExceededError', aiApi.isQuotaExceededError({ name: 'QuotaExceededError' }) === true);
   check('code=22 的旧式配额错误', aiApi.isQuotaExceededError({ code: 22 }) === true);
-
-  delete sandbox.ai;
-  sandbox.Translator = savedTranslator;
-  sandbox.LanguageDetector = savedDetector;
 
   /* ---------- 9. 环境不支持 ---------- */
   delete sandbox.Translator;

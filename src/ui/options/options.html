@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ChromeLocalTranslator · 设置</title>
+  <title>Xlate-X · 设置</title>
   <link rel="stylesheet" href="options.css" />
 </head>
 <body>
@@ -11,17 +11,17 @@
     <header class="page-head">
       <div class="brand">
         <span class="brand-dot" aria-hidden="true"></span>
-        <h1>ChromeLocalTranslator</h1>
+        <h1>Xlate-X</h1>
       </div>
       <span class="version" id="version"></span>
     </header>
 
     <p class="lede">
-      调用 Chrome 内置 API 翻译。首次使用某个语言时，需要联网下载语言模型。
+      调用 Chrome 内置 API 翻译。首次使用某个语言时，由 Chrome 联网下载语言模型。
     </p>
 
     <section class="card">
-      <h2>环境检测</h2>
+      <h2 data-i18n="ui.environment">Environment</h2>
       <dl class="kv">
         <div class="kv-row">
           <dt>Translator API</dt>
@@ -44,7 +44,7 @@
     </section>
 
     <section class="card">
-      <h2>语言模型</h2>
+      <h2 data-i18n="ui.languageModels">Language models</h2>
 
       <div class="model-row">
         <div class="model-info">
@@ -101,7 +101,7 @@
     </section>
 
     <section class="card">
-      <h2>翻译缓存</h2>
+      <h2 data-i18n="ui.translationCache">Translation cache</h2>
       <div class="model-row">
         <div class="model-info">
           <span class="model-title">本地缓存</span>
@@ -126,7 +126,16 @@
     </section>
 
     <section class="card">
-      <h2>翻译偏好</h2>
+      <h2 data-i18n="ui.translationPreferences">Translation preferences</h2>
+
+      <div class="field">
+        <label for="ui-language" data-i18n="ui.language">Language</label>
+        <select id="ui-language">
+          <option value="en" data-i18n="ui.optionEnglish">English</option>
+          <option value="zh" data-i18n="ui.optionChinese">简体中文</option>
+        </select>
+        <p class="note" data-i18n="ui.languageAutoHint">English by default; users in China default to Simplified Chinese.</p>
+      </div>
 
       <div class="field">
         <label for="source-lang">源语言</label>
@@ -212,7 +221,7 @@
     </section>
 
     <section class="card">
-      <h2>高级</h2>
+      <h2 data-i18n="ui.advanced">Advanced</h2>
       <div class="field field-inline">
         <div>
           <label for="debug">调试模式</label>
@@ -230,6 +239,7 @@
   </main>
 
   <script src="../../shared/constants.js"></script>
+  <script src="../../shared/i18n.js"></script>
   <script src="../../shared/messages.js"></script>
   <script src="../../content/engine/lang.js"></script>
   <script src="../../content/engine/api.js"></script>

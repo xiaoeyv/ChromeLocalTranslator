@@ -72,10 +72,10 @@ if (manifest.externally_connectable) {
   fail('声明了 externally_connectable（网页可直连扩展）');
 }
 
-if (manifest.minimum_chrome_version !== '128') {
-  fail('minimum_chrome_version 应为 128', String(manifest.minimum_chrome_version));
+if (manifest.minimum_chrome_version !== '138') {
+  fail('minimum_chrome_version 应为 138', String(manifest.minimum_chrome_version));
 } else {
-  pass('minimum_chrome_version = 128');
+  pass('minimum_chrome_version = 138');
 }
 
 /* ---------------- 2. manifest 引用完整性 ---------------- */
@@ -115,11 +115,10 @@ const FORBIDDEN = [
   { pattern: /new\s+EventSource/, name: 'EventSource' },
   { pattern: /navigator\.sendBeacon/, name: 'sendBeacon()' },
   { pattern: /\bimport\s*\(/, name: '动态 import()' },
-  // 只有 api.js 允许引用旧版 AI 命名空间做兜底；其他文件必须走统一抽象层
+  // Chrome 128–137 的实验版 AI 命名空间已移除，任何源码文件都不得再引用
   {
     pattern: /\bwindow\.ai\b/,
-    name: '旧版 AI 命名空间出现在抽象层之外',
-    allowFiles: ['src/content/engine/api.js']
+    name: '已移除的旧版 AI 命名空间'
   }
 ];
 

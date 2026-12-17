@@ -125,14 +125,14 @@ node tools/smoke-options.cjs          # 14 项
 
 | 维度 | 取值 | 期望 |
 |---|---|---|
-| Chrome 版本 | 128（最低）、138+ 原生通道、最新稳定版 | 128–137 走实验 API 兜底；低于 128 无法安装（`minimum_chrome_version`） |
+| Chrome 版本 | 138（最低）、最新稳定版 | 使用官方全局 `Translator` / `LanguageDetector`；低于 138 无法安装（`minimum_chrome_version`） |
 | 平台 | Windows / macOS / Linux 桌面版 | 一致 |
 | 平台 | Android / iOS / 非 Plus ChromeOS | 不支持，UI 明示 |
 | 页面协议 | https / file（需开启文件访问） | 可翻译 |
 | 页面协议 | http | 注入成功但引擎不可用，给出说明 |
 | 页面类型 | 普通文章、SPA（React/Vue）、长文档（MDN/Wikipedia）、论坛（Stack Overflow）、GitHub | 结构保护正确，长页不卡 |
 | 页面类型 | `chrome://`、Chrome 应用商店、PDF 阅读器 | 受限页提示，不崩溃 |
-| 页面类型 | 含 iframe | 只翻顶层文档，不报错 |
+| 页面类型 | 含 iframe | 默认只翻顶层文档；开启 `translateIframes` 后逐帧翻译可访问 iframe，不可达帧跳过不报错 |
 | 页面类型 | 含 `open` Shadow DOM | 递归收集组件内段落并翻译；恢复原文时清理干净 |
 | 深色模式 | 系统浅色/深色 | Popup、卡片、Options 均正确切换 |
 | 缩放 | 80% / 100% / 150% / 200% | 卡片不溢出、文字不截断 |
@@ -165,21 +165,20 @@ node tools/audit.cjs      # 期望 ALL_PASS
 **代码与仓库**
 
 - [ ] `node tools/audit.cjs` → `ALL_PASS`
-- [ ] 6 套 smoke 全绿
+- [ ] 全部 `tools/smoke-*.cjs` 全绿
 - [ ] `manifest.json` 版本号与 `CHANGELOG.md` 顶端一致
 - [ ] 无调试遗留（`console.log` 仅保留信息性日志，无临时打印）
 - [ ] `LICENSE` / `PRIVACY.md` / `README.md` / `CHANGELOG.md` 齐备
 - [ ] 仓库无 `node_modules`、无大文件（`docs/` 只放文档）
 
-**素材（需真机截取，放 `docs/screenshots/`）**
+**素材（放 `docs/`，已交付 5 张 1280×800 PNG）**
 
-- [ ] `popup.png` — Popup 面板（浅色）：引擎状态 + 语言对 + 两个按钮
-- [ ] `selection.png` — 划词浮层（含译文与复制按钮）
-- [ ] `page-bilingual.png` — 整页双语对照（含代码块未被翻译）
-- [ ] `options-models.png` — Options 语言模型面板（含下载进度）
-- [ ] `options-cache.png` — Options 缓存统计
-- [ ] `dark-mode.png` — 深色模式下的 Popup 或浮层
-- 建议尺寸 1280×800，无个人信息、无第三方版权内容。
+- [x] `docs/ScreenShot1.png` — Xlate-X Popup 主界面（真实网页背景）
+- [x] `docs/ScreenShot2.png` — Wikipedia 整页双语翻译
+- [x] `docs/ScreenShot3.png` — Wikipedia 划词翻译浮层
+- [x] `docs/ScreenShot4.png` — Options：环境检测 / 语言模型准备
+- [x] `docs/ScreenShot5.png` — Mozilla Manifesto 长页双语翻译
+- 旧版截图备份在 `docs/legacy-screenshots/`；截图均在 Chrome for Testing 159（Chromium）中真实加载当前扩展拍摄，无个人信息。
 
 **商店信息**
 
@@ -187,7 +186,7 @@ node tools/audit.cjs      # 期望 ALL_PASS
 - [ ] 分类：生产力工具；语言：简体中文
 - [ ] 截图 3–5 张 + 1280×800 宣传图（可选）
 - [ ] 权限说明：解释 `activeTab` / `scripting` 的用途，强调零 host 权限
-- [ ] 隐私实践问卷：如实勾选"不收集用户数据"，说明模型下载由浏览器完成
+- [ ] 隐私实践问卷：不向开发者或第三方传输数据；本地处理页面文本/选中文本、DOM 属性与本地缓存的情况如实说明，模型下载由浏览器完成
 - [ ] 支持链接（Issues）与隐私政策链接（`PRIVACY.md` 的公开 URL）
 
 **发布后**

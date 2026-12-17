@@ -75,7 +75,7 @@
 
   /** 面向用户的中文文案（UI 只展示 message，调试模式才展开 detail） */
   CLT.ERROR_MESSAGES = Object.freeze({
-    E_UNSUPPORTED: '当前浏览器不支持内置 AI 翻译，需要 Chrome 128+ 桌面版（138+ 原生 API）',
+    E_UNSUPPORTED: '当前浏览器不支持内置 AI 翻译，需要桌面版 Chrome 138+',
     E_INSECURE_CONTEXT: '该页面不是安全上下文（http），无法调用本地翻译',
     E_PAIR_UNAVAILABLE: '当前设备不支持该语言对',
     E_NEED_USER_GESTURE: '语言模型 %s 尚未下载，请在设置页「语言模型」中下载对应语言对',
@@ -397,6 +397,7 @@
 
   CLT.DEFAULT_SETTINGS = Object.freeze({
     version: 2,
+    language: 'en',
     targetLang: 'zh-Hans',
     sourceLang: 'auto',
     theme: 'auto',

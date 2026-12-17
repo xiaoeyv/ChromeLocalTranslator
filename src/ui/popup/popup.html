@@ -1,23 +1,24 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ChromeLocalTranslator</title>
+  <title>Xlate-X</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-dot" aria-hidden="true"></span>
-      <span class="brand-name">ChromeLocal</span>
+      <span class="brand-name">Xlate-X</span>
     </div>
     <button
       class="icon-btn"
       id="btn-menu"
       type="button"
-      title="更多设置"
-      aria-label="更多设置"
+      title="More settings"
+      aria-label="More settings"
+      data-i18n-attr="title:ui.moreSettings"
       aria-haspopup="true"
       aria-expanded="false"
       aria-controls="popup-menu"
@@ -34,43 +35,44 @@
 
   <section class="menu-panel" id="popup-menu" hidden>
     <div class="pair">
-      <span class="pair-lang" id="source-lang">读取页面语言…</span>
+      <span class="pair-lang" id="source-lang" data-i18n="ui.readingPageLanguage">Reading page language…</span>
       <span class="pair-arrow" aria-hidden="true">→</span>
       <span class="pair-lang" id="target-lang">简体中文</span>
     </div>
 
     <div class="menu-row">
-      <span class="label">展示模式</span>
-      <div class="mode-switch" role="group" aria-label="展示模式">
+      <span class="label" data-i18n="ui.displayMode">Display mode</span>
+      <div class="mode-switch" role="group" aria-label="Display mode">
         <button class="mode-btn" id="mode-immersive" type="button" data-mode="immersive" aria-pressed="true">
-          沉浸式
+          <span data-i18n="ui.immersive">Immersive</span>
         </button>
         <button class="mode-btn" id="mode-bilingual" type="button" data-mode="bilingual" aria-pressed="false">
-          双语对照
+          <span data-i18n="ui.bilingual">Bilingual</span>
         </button>
       </div>
     </div>
 
     <div class="menu-row">
-      <span class="label">划词保护</span>
+      <span class="label" data-i18n="ui.selectionProtection">Selection protection</span>
       <button
         class="switch"
         id="btn-protect"
         type="button"
         role="switch"
         aria-checked="false"
-        aria-label="划词保护"
+        aria-label="Selection protection"
+        data-i18n-attr="aria-label:ui.selectionProtection"
         disabled
       ></button>
     </div>
 
-    <button class="menu-item" id="btn-options" type="button">偏好设置与模型管理</button>
+    <button class="menu-item" id="btn-options" type="button" data-i18n="ui.preferencesModels">Preferences &amp; model management</button>
   </section>
 
   <section class="card actions-card">
     <div class="actions">
-      <button class="btn btn-primary" id="btn-translate" type="button">翻译当前页面</button>
-      <button class="btn btn-secondary" id="btn-restore" type="button" disabled>恢复原文</button>
+      <button class="btn btn-primary" id="btn-translate" type="button" data-i18n="ui.translatePage">Translate this page</button>
+      <button class="btn btn-secondary" id="btn-restore" type="button" disabled data-i18n="ui.restore">Restore original</button>
     </div>
   </section>
 
@@ -78,15 +80,16 @@
 
   <section class="card missing-card" id="missing-models" hidden>
     <div class="row">
-      <span class="label">缺少语言模型</span>
-      <span class="badge" data-tone="warn">未就绪</span>
+      <span class="label" data-i18n="ui.missingModels">Missing language models</span>
+      <span class="badge" data-tone="warn" data-i18n="ui.notReady">Not ready</span>
     </div>
     <ul class="missing-list" id="missing-list"></ul>
-    <button class="btn btn-primary" id="btn-download-missing" type="button">去设置页下载</button>
+    <button class="btn btn-primary" id="btn-download-missing" type="button" data-i18n="ui.downloadInSettings">Download in settings</button>
     <p class="hint" id="missing-hint"></p>
   </section>
 
   <script src="../../shared/constants.js"></script>
+  <script src="../../shared/i18n.js"></script>
   <script src="../../shared/messages.js"></script>
   <script src="popup.js"></script>
 </body>

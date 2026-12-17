@@ -302,7 +302,7 @@
       dot.className = 'dot';
       const title = document.createElement('span');
       title.className = 'title';
-      title.textContent = 'ChromeLocal';
+      title.textContent = 'Xlate-X';
       const close = document.createElement('button');
       close.className = 'close';
       close.type = 'button';

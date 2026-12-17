@@ -4,13 +4,11 @@
  * 上层业务（engine.js / detector.js / content.js）只调用 CLT.aiApi 的统一接口，
  * 不直接访问任何底层命名空间。
  *
- * 两条通道：
- * 1. modern  : Chrome 138+ 全局 Translator / LanguageDetector（官方稳定 API）
- * 2. legacy  : Chrome 138 之前 window.ai.translator / window.ai.languageDetector
- *              （实验 API，capabilities()/canTranslate()，本文件是唯一允许引用点）
+ * 仅使用 Chrome 138+ 官方全局 Translator / LanguageDetector（稳定 API）；
+ * Chrome 128–137 的实验版 window.ai 通道已移除。
  *
  * 归一化内容：availability 状态、下载进度、流式/非流式翻译、检测结果、
- * destroy() 签名、QuotaExceededError 新旧类型。
+ * destroy() 签名、QuotaExceededError 类型。
  *
  * 本层不发起任何网络请求，也不改变引擎语义。
  */
@@ -19,7 +17,6 @@
 
   const CLT = globalThis.CLT;
   const root = globalThis;
-  const win = root.window || root;
   const AVAILABILITY = new Set(['available', 'downloadable', 'downloading', 'unavailable']);
 
   function isObjectLike(value) {
@@ -41,38 +38,16 @@
     return candidate;
   }
 
-  function pickLegacy(name) {
-    let legacyRoot = null;
-    try {
-      legacyRoot = win && win.ai;
-    } catch (err) {
-      legacyRoot = null;
-    }
-    const candidate = legacyRoot && legacyRoot[name];
-    return isObjectLike(candidate) && typeof candidate.create === 'function' ? candidate : null;
-  }
-
   /**
-   * 运行时底层 API 判定：modern 优先，legacy 兜底。
-   * 返回 null 表示当前浏览器没有任何可用通道。
+   * 运行时底层 API 判定：只识别 Chrome 138+ 官方全局对象。
+   * 返回 null 表示当前浏览器没有任何可用接口。
    */
   function getRawApi() {
-    const modernTranslator = pickGlobal('Translator', ['create']);
-    const modernDetector = pickGlobal('LanguageDetector', ['create']);
-    const legacyTranslator = pickLegacy('translator');
-    const legacyDetector = pickLegacy('languageDetector');
-
-    const Translator = modernTranslator || legacyTranslator;
-    const LanguageDetector = modernDetector || legacyDetector;
+    const Translator = pickGlobal('Translator', ['create']);
+    const LanguageDetector = pickGlobal('LanguageDetector', ['create']);
     if (!Translator && !LanguageDetector) return null;
 
-    return {
-      type: modernTranslator || modernDetector ? 'modern' : 'legacy',
-      Translator,
-      LanguageDetector,
-      modernTranslator: !!modernTranslator,
-      modernDetector: !!modernDetector
-    };
+    return { Translator, LanguageDetector };
   }
 
   function translatorAPI() {
@@ -94,28 +69,23 @@
   }
 
   /**
-   * 状态归一化：modern 枚举 + legacy capabilities()/canTranslate() 的返回值
-   * 统一成 available / downloadable / downloading / unavailable。
+   * 状态归一化：把官方 availability() 返回值统一成
+   * available / downloadable / downloading / unavailable。
    */
   function normalizeAvailability(value) {
-    if (typeof value === 'boolean') return value ? 'available' : 'unavailable';
     if (typeof value === 'string') {
       const status = value.toLowerCase();
-      if (status === 'readily' || status === 'available') return 'available';
-      if (status === 'after-download' || status === 'downloadable') return 'downloadable';
-      if (status === 'downloading') return 'downloading';
-      if (status === 'no' || status === 'unavailable') return 'unavailable';
+      if (AVAILABILITY.has(status)) return status;
       return null;
     }
     if (isObjectLike(value)) {
-      const candidate =
-        value.status !== undefined ? value.status : value.available !== undefined ? value.available : value.availability;
+      const candidate = value.status !== undefined ? value.status : value.availability;
       return normalizeAvailability(candidate);
     }
     return null;
   }
 
-  /** 语言标签候选：老版本可能用区域标签、下划线或旧代码（in/iw/nb…） */
+  /** 语言标签候选：兼容区域标签、下划线或旧代码（in/iw/nb…）等写法差异 */
   function languageTagCandidates(tag) {
     if (typeof tag !== 'string' || !tag.trim()) return [];
     const raw = tag.trim().replace(/_/g, '-');
@@ -127,39 +97,7 @@
     return Array.from(new Set(candidates.filter(Boolean)));
   }
 
-  /** legacy capabilities().languageAvailable 可能接受对象或两个位置参数（顺序因版本而异） */
-  async function probeLanguageAvailable(caps, source, target) {
-    if (!caps || typeof caps.languageAvailable !== 'function') return null;
-    const sourceTags = languageTagCandidates(source);
-    const targetTags = languageTagCandidates(target);
-    const attempts = [];
-    for (const src of sourceTags) {
-      for (const tgt of targetTags) {
-        attempts.push([src, tgt]);
-        attempts.push([tgt, src]); // 参数顺序兜底：不反转翻译方向，只兼容 API 签名
-      }
-    }
-
-    for (const args of attempts) {
-      try {
-        const result = await caps.languageAvailable(args[0], args[1]);
-        const status = normalizeAvailability(result);
-        if (status && status !== 'unavailable') return status;
-      } catch (err) {
-        // 换下一组候选标签继续
-      }
-    }
-    try {
-      const result = await caps.languageAvailable({ sourceLanguage: source, targetLanguage: target });
-      const status = normalizeAvailability(result);
-      if (status) return status;
-    } catch (err) {
-      // 忽略：继续走 canTranslate / caps.available
-    }
-    return null;
-  }
-
-  /** 进度归一化：modern e.loaded ∈ [0,1]；legacy 可能给 loaded/total 或 progress */
+  /** 进度归一化：进度事件可能给 0-1 比例、0-100 百分比或 loaded/total 形态 */
   function normalizeProgressLoaded(value) {
     const number = Number(value);
     if (!Number.isFinite(number)) return 0;
@@ -167,8 +105,8 @@
   }
 
   /**
-   * 检测结果归一化：老版本可能用 language/lang/locale、score/probability 字段，
-   * 顺序也可能不是按置信度降序。统一成 {detectedLanguage, confidence, raw}[]。
+   * 检测结果归一化：把不同字段写法和顺序统一成
+   * {detectedLanguage, confidence, raw}[]，并按置信度降序排列。
    */
   function normalizeDetectionResults(raw) {
     let list = [];
@@ -372,7 +310,7 @@
     return current;
   }
 
-  /** 生成有限的语言标签组合，避免老版本区域标签/旧代码导致整页探测失败 */
+  /** 生成有限的语言标签组合，避免区域标签/旧代码写法导致整页探测失败 */
   function languagePairCandidates(source, target) {
     const pairs = [];
     const sources = languageTagCandidates(source);
@@ -386,119 +324,48 @@
     return pairs;
   }
 
-  /** Translator 可用性：modern availability() / legacy capabilities() 或 canTranslate() */
+  /** Translator 可用性：官方静态 availability({ sourceLanguage, targetLanguage }) */
   async function checkAvailability(sourceLanguage, targetLanguage) {
     const api = getRawApi();
     const translator = api && api.Translator;
-    if (!translator) return 'unavailable';
+    if (!translator || typeof translator.availability !== 'function') return 'unavailable';
 
     let result = 'unavailable';
     const pairs = languagePairCandidates(sourceLanguage, targetLanguage);
 
-    if (api.modernTranslator && typeof translator.availability === 'function') {
-      for (const [source, target] of pairs) {
-        try {
-          const status = normalizeAvailability(
-            await translator.availability({ sourceLanguage: source, targetLanguage: target })
-          );
-          result = betterStatus(result, status);
-        } catch (err) {
-          // 老版本可能对某些标签抛错，换候选标签继续
-        }
-      }
-      if (result !== 'unavailable') return result;
-    }
-
-    if (typeof translator.capabilities === 'function') {
+    for (const [source, target] of pairs) {
       try {
-        const caps = await translator.capabilities();
-        const byLanguage = await probeLanguageAvailable(caps, sourceLanguage, targetLanguage);
-        result = betterStatus(result, byLanguage);
-        result = betterStatus(
-          result,
-          normalizeAvailability(caps && caps.available !== undefined ? caps.available : caps)
+        const status = normalizeAvailability(
+          await translator.availability({ sourceLanguage: source, targetLanguage: target })
         );
+        result = betterStatus(result, status);
       } catch (err) {
-        // 继续尝试 canTranslate
-      }
-      if (result !== 'unavailable') return result;
-    }
-
-    if (typeof translator.canTranslate === 'function') {
-      for (const [source, target] of pairs) {
-        try {
-          const viaObject = await translator.canTranslate({ sourceLanguage: source, targetLanguage: target });
-          result = betterStatus(result, normalizeAvailability(viaObject));
-        } catch (err) {
-          // 继续尝试位置参数
-        }
-        try {
-          const viaArgs = await translator.canTranslate(source, target);
-          result = betterStatus(result, normalizeAvailability(viaArgs));
-        } catch (err) {
-          // 换下一组候选
-        }
+        // 某些语言标签可能抛错，换候选标签继续
       }
     }
 
-    return result === 'unavailable' ? 'unavailable' : result;
+    return result;
   }
 
-  /** LanguageDetector 可用性：modern availability() / legacy capabilities() */
+  /** LanguageDetector 可用性：官方静态 availability(expectedInputLanguages?) */
   async function checkDetectorAvailability(expectedInputLanguages) {
     const api = getRawApi();
     const detector = api && api.LanguageDetector;
-    if (!detector) return 'unavailable';
+    if (!detector || typeof detector.availability !== 'function') return 'unavailable';
 
     let result = 'unavailable';
-
-    if (api.modernDetector && typeof detector.availability === 'function') {
-      const attempts = Array.isArray(expectedInputLanguages) && expectedInputLanguages.length
-        ? [{ expectedInputLanguages }, undefined]
-        : [undefined];
-      for (const options of attempts) {
-        try {
-          result = betterStatus(result, normalizeAvailability(await detector.availability(options)));
-        } catch (err) {
-          // 老版本可能不接受参数，退回无参调用
-        }
-      }
-      if (result !== 'unavailable') return result;
-    }
-
-    if (typeof detector.capabilities === 'function') {
+    const attempts = Array.isArray(expectedInputLanguages) && expectedInputLanguages.length
+      ? [{ expectedInputLanguages }, undefined]
+      : [undefined];
+    for (const options of attempts) {
       try {
-        const caps =
-          Array.isArray(expectedInputLanguages) && expectedInputLanguages.length
-            ? await detector.capabilities({ expectedInputLanguages })
-            : await detector.capabilities();
-        result = betterStatus(
-          result,
-          normalizeAvailability(caps && caps.available !== undefined ? caps.available : caps)
-        );
-
-        // 老版本 capabilities().languageAvailable(lang) 粒度到单个语言
-        if (caps && typeof caps.languageAvailable === 'function') {
-          const languages = Array.isArray(expectedInputLanguages) && expectedInputLanguages.length
-            ? expectedInputLanguages
-            : [];
-          for (const language of languages) {
-            for (const tag of languageTagCandidates(language)) {
-              try {
-                result = betterStatus(result, normalizeAvailability(await caps.languageAvailable(tag)));
-              } catch (err) {
-                // 换候选标签
-              }
-            }
-          }
-        }
+        result = betterStatus(result, normalizeAvailability(await detector.availability(options)));
       } catch (err) {
-        // 继续走兜底
+        // 某些实现可能不接受参数，退回无参调用
       }
     }
 
-    // 有 create() 但探测接口缺失时，认为模型可下载，由用户手势阶段再确认
-    return result === 'unavailable' && typeof detector.create === 'function' ? 'downloadable' : result;
+    return result;
   }
 
   /** 创建统一 Translator wrapper；上层只拿到这个 wrapper */
@@ -507,15 +374,7 @@
     const api = getRawApi();
     if (!api || !api.Translator) throw new Error('E_API_NOT_SUPPORTED');
 
-    const normalizedOptions = Object.assign({}, opts, { monitor: makeMonitor(opts) });
-    let createOptions = normalizedOptions;
-    if (api.type === 'legacy') {
-      createOptions = {
-        sourceLanguage: opts.sourceLanguage,
-        targetLanguage: opts.targetLanguage,
-        monitor: normalizedOptions.monitor
-      };
-    }
+    const createOptions = Object.assign({}, opts, { monitor: makeMonitor(opts) });
     if (opts.signal) createOptions.signal = opts.signal;
 
     const rawInstance = await api.Translator.create(createOptions);
@@ -553,8 +412,8 @@
   }
 
   /**
-   * QuotaExceededError：modern DOMException 派生类 / 旧式 name+code / 字符串消息
-   * 三种形态都识别。
+   * QuotaExceededError：DOMException 派生类 / name+code / 字符串消息
+   * 等形态都识别。
    */
   function isQuotaExceededError(err) {
     if (!err) return false;

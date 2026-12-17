@@ -9,6 +9,7 @@
 
   /** 字段级白名单校验：非法值直接丢弃，不写入 storage */
   const FIELD_VALIDATORS = {
+    language: (v) => v === 'en' || v === 'zh',
     targetLang: (v) => typeof v === 'string' && CLT.LANGUAGES.some((item) => item.code === v),
     sourceLang: (v) => v === 'auto' || (typeof v === 'string' && CLT.LANGUAGES.some((item) => item.code === v)),
     theme: (v) => v === 'auto' || v === 'light' || v === 'dark',
@@ -50,6 +51,11 @@
       const stored = await chrome.storage.local.get(STORAGE_KEY);
       const saved = stored && stored[STORAGE_KEY] ? stored[STORAGE_KEY] : {};
       const merged = { ...CLT.DEFAULT_SETTINGS, ...saved };
+      // New installs use English except for users whose browser locale is Chinese.
+      // An explicit saved choice always wins.
+      if (!Object.prototype.hasOwnProperty.call(saved, 'language') && CLT.getDefaultUiLanguage) {
+        merged.language = CLT.getDefaultUiLanguage();
+      }
 
       // v1 的 defaultMode 默认值是 bilingual，且任何一次设置写入都会把它存进 storage，
       // 无法区分「用户主动选了双语」与「只是沿用旧默认值」。这里按发布决定一次性迁移到沉浸；

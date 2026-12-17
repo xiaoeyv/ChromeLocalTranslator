@@ -13,6 +13,7 @@ const CLT_FILE_BASE = chrome.runtime.getURL('src/');
 
 importScripts(
   `${CLT_FILE_BASE}shared/constants.js`,
+  `${CLT_FILE_BASE}shared/i18n.js`,
   `${CLT_FILE_BASE}shared/messages.js`,
   `${CLT_FILE_BASE}content/engine/lang.js`,
   `${CLT_FILE_BASE}background/settings.js`,

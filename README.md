@@ -1,8 +1,10 @@
 # ChromeLocalTranslator
 
-### ✨ 本地优先、隐私优先的 Chrome 内置 AI 翻译扩展：划词即时翻译、整页双语对照、跨会话缓存，网页文本不出浏览器 🔒
+> **命名说明**：ChromeLocalTranslator 是项目名称；Xlate-X 是 Chrome Web Store 展示名称，也是 GitHub 仓库名称。ChromeLocalTranslator is the project name. Xlate-X is the product name used in the Chrome Web Store and the GitHub repository name.
 
-![Platform](https://img.shields.io/badge/Chrome-128%2B-4285F4?logo=googlechrome&logoColor=white)
+### ✨ 本地优先、隐私优先的 Chrome 内置 AI 翻译扩展：划词即时翻译、整页双语对照、跨会话缓存，翻译在设备端完成，模型由 Chrome 管理 🔒
+
+![Platform](https://img.shields.io/badge/Chrome-138%2B-4285F4?logo=googlechrome&logoColor=white)
 ![Manifest](https://img.shields.io/badge/Manifest-V3-blue)
 ![Version](https://img.shields.io/badge/version-1.2.0-blue)
 ![ZIP](https://img.shields.io/badge/ZIP-208%20KB-informational)
@@ -10,19 +12,19 @@
 ![Host permissions](https://img.shields.io/badge/host%20permissions-0-brightgreen)
 ![Tests](https://img.shields.io/badge/tests-940%20passed-success)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![CI](https://github.com/xiaoeyv/ChromeLocalTranslator/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/xiaoeyv/Xlate-X/actions/workflows/ci.yml/badge.svg)
 
 纯原生 JavaScript（Manifest V3）+ **零构建、零第三方依赖**，安装包约 208 KB。
 翻译调用浏览器内置 `Translator` / `LanguageDetector`，不接入任何云端翻译 API。
 
-支持桌面版 Chrome 128+（`minimum_chrome_version` 已写入 manifest）。138+ 使用原生全局 `Translator` / `LanguageDetector`；128–137 通过 `engine/api.js` 适配实验版 `window.ai` 通道。
+支持桌面版 Chrome 138+（`minimum_chrome_version` 已写入 manifest），使用 Chrome 官方全局 `Translator` / `LanguageDetector` API。Chrome 128–137 的实验版 `window.ai` 兼容通道已移除。
 
 🛠️ **Active development / 持续迭代中**
 
 > **Warning**
 >
-> **首次使用某个语言对时，Chrome 需要联网下载该语言模型。** 下载由浏览器自身的模型分发机制完成，不经过本扩展，也不包含你正在翻译的文本。
-> 下载完成后翻译全程离线；扩展自身零网络请求、零遥测、零远程脚本。默认不申请任何站点权限；
+> **首次使用某个语言对时，Chrome 浏览器可能需要联网下载该语言模型。** 下载由 Chrome 自身的模型分发机制发起和管理，扩展不包含网络请求代码，也不会把待翻译文本发送给第三方。
+> 下载完成后，该语言对的翻译在设备端进行；扩展自身无遥测、无分析、无广告、无远程脚本。默认不申请任何站点权限；
 > 仅「页面语言自动提示」可选开启，开启时需你在设置页单独同意站点授权，可随时关闭并撤销。
 
 ## 功能
@@ -36,25 +38,28 @@
 - **推理调度**：所有请求走同一个调度器——优先级（划词/用户操作 > 首屏 > 后台增量）、同文去重（相同原文共用一次推理）、按文本量计费的令牌桶（每 250 字符 1 个单位，允许小突发），并保留超时/取消；默认串行（Chrome 内部顺序推理），并发上限与桶参数集中在 `CLT.LIMITS`。
 - **短句合并**：同一批里相邻的阅读区短段落合并成一次请求，用私有区分隔符切回各段；模型改坏结构时自动退回逐段翻译，不破坏"一段失败只影响一段"的隔离。
 - **模型管理**：真实下载进度、可用性矩阵、失败分类（需要用户手势 / 网络 / 存储）。
+- **多帧翻译（可选）**：默认只处理顶层页面；设置开启「翻译 iframe 内部内容」后逐帧注入并翻译可访问的 iframe，跨域受限或沙箱帧自动跳过。
 - **页面语言自动提示（可选）**：开启并在设置页同意站点授权后，导航完成时读取 `<html lang>`（缺失时用一小段正文样本），页面语言与目标语言不同就自动弹出 Popup；已是目标语言、已翻译或无法判断的页面不打扰。
 
 ## 界面预览
 
-| Popup 控制面板 | 划词入口（右键菜单） |
+| 主界面：Xlate-X Popup | 整页双语翻译 · Wikipedia |
 |---|---|
 | ![](docs/ScreenShot1.png) | ![](docs/ScreenShot2.png) |
 
-| 整页双语 · GitHub 首页 | 深色模式 · 划词浮层 |
+| 划词翻译浮层 · Wikipedia | Options：环境检测 / 语言模型 |
 |---|---|
-| ![](docs/ScreenShot3.png) | ![](docs/ScreenShot5.png) |
+| ![](docs/ScreenShot3.png) | ![](docs/ScreenShot4.png) |
 
-| Options：环境检测 / 语言模型 / 翻译缓存 |
+| 长页双语翻译 · Mozilla Manifesto |
 |---|
-| ![](docs/ScreenShot4.png) |
+| ![](docs/ScreenShot5.png) |
+
+> 截图由真实浏览器加载当前扩展并操作内置 Translator API 生成（Chrome for Testing 159 / Chromium，1280×800 PNG）；旧版历史截图已备份到 `docs/legacy-screenshots/`。
 
 ## 安装（开发者模式）
 
-1. Chrome 128+ 桌面版（建议 138+），打开 `chrome://extensions/`。
+1. 桌面版 Chrome 138+，打开 `chrome://extensions/`。
 2. 右上角开启 **开发者模式**。
 3. 点 **加载已解压的扩展程序**，选择本仓库根目录（含 `manifest.json` 的那一层）。
 4. 工具栏出现扩展图标，点击打开 Popup。
@@ -66,7 +71,7 @@
 1. 打开设置页（Popup 右上角三点菜单 →「偏好设置与模型管理」）。
 2. 「语言模型」里选语言对（默认 `English → 简体中文`），点 **下载模型**，等进度条到 100%。
 3. 整页翻译的「自动检测」优先读取页面的 `<html lang>` / 单元 `[lang]`，不依赖置信度；只有页面未声明语言时才回退到 **语言检测模型**（划词翻译仍用检测模型）。
-4. 之后在任意 HTTPS 页面选中文本 → 右键 →「翻译选中文本（ChromeLocal）」即可离线翻译。
+4. 之后在任意 HTTPS 页面选中文本 → 右键 →「翻译选中文本（Xlate-X）」即可离线翻译。
 
 > 跳过这一步直接划词，卡片会提示「语言模型尚未下载」——这是预期行为，不是 bug。
 
@@ -79,7 +84,7 @@
 | 恢复原文 | Popup「恢复原文」（译文全部移除，原文与 `placeholder` 属性均还原） |
 | 缓存管理 | Options →「翻译缓存」查看条数/体积、改上限、清空 |
 
-整页翻译会一并处理 `<input>` / `<textarea>` 的 `placeholder`；密码框、纯数字/符号、日期格式模板（如 `DD/MM/YYYY`）自动跳过。
+整页翻译会一并处理 `<input>` / `<textarea>` 的 `placeholder` 与 `title` / `alt` / `aria-*` 等属性文本，只读取这些 DOM 属性，不读取输入框用户的 `value`；密码框、纯数字/符号、日期格式模板（如 `DD/MM/YYYY`）自动跳过。
 
 ## 运行机制与架构
 
@@ -132,6 +137,8 @@ Popup ──page.start{tabId,src,tgt}──► SW ──校验+注入──► C
 **未申请**：安装时的 `host_permissions`（空）、`tabs`、`clipboardWrite`、`history`、`cookies`、`webRequest`、`debugger`、`offscreen`、`unlimitedStorage`。
 **未使用**：`web_accessible_resources`、远程脚本、`eval`、`innerHTML`。
 
+- 数据边界：整页翻译只读取可翻译 DOM 属性（`title` / `alt` / `placeholder` / `aria-*`），不读取 `input` / `textarea` 的用户输入 `value`；当前标签页 URL 仅用于本地判断页面类型与提示，不存储、不上传。
+- 多帧：默认只处理顶层页面；iframe 翻译（`translateIframes`）默认关闭，需在设置页手动开启。
 - 联网边界、存储内容、数据删除方式：见 [PRIVACY.md](PRIVACY.md)。
 - 无痕模式：**不支持**（未申请 `incognito: split`），扩展在无痕窗口不读写任何数据。
 
@@ -139,7 +146,7 @@ Popup ──page.start{tabId,src,tgt}──► SW ──校验+注入──► C
 
 - 位置：扩展 origin 的 IndexedDB（库名 `clt-cache`），不写任何网站的存储。
 - 主键：`v1|源语言|目标语言|原文 SHA-256`；同一句英文翻成中文与日文是两条记录。
-- 内容：译文 + 原文哈希 + 80 字符预览（**不存完整原文**）。
+- 内容：完整译文 + 原文哈希 + 原文前 80 字符预览（原文不超过 80 字符时预览即完整原文；不单独保存完整原文字段）。
 - 容量：默认 5000 条 / 8 MB，超限按最久未使用淘汰到 90%；`count()` 快路径避免频繁全表扫描。
 - 版本化：内置模型升级时提升 `CLT.CACHE_VERSION`，旧键前缀不再命中，旧记录在维护扫描时清理。
 - 容错：读写失败一律降级为"未命中"，不影响翻译。
@@ -200,8 +207,8 @@ tools/             audit.cjs  smoke-*.cjs  make-icons.mjs  test-page.html
 
 ## 已知限制
 
-- 仅桌面版 Chrome 128+；128–137 需浏览器已开启实验 AI API；`http://` 页面无安全上下文，内置 API 不可用。
-- 不处理 iframe 内部内容；支持 `open` Shadow DOM（`closed` 浏览器不暴露，无法访问）；`pre` / `code` 整棵子树跳过。
+- 仅支持桌面版 Chrome 138+；`http://` 页面不是安全上下文，内置 API 不可用；移动端不支持。
+- 默认只处理顶层页面；可在 Options 开启「翻译 iframe 内部内容」逐帧翻译可访问的 iframe，跨域受限或沙箱帧会跳过；支持 `open` Shadow DOM（`closed` 浏览器不暴露，无法访问）；`pre` / `code` 整棵子树跳过。
 - 系统页面（`chrome://`）、Chrome 应用商店、部分 PDF 阅读器禁止注入。
 - 无痕模式不支持。
 - 已翻译页面再点「翻译当前页面」会先恢复再重译（幂等，但有重建开销）；`paused` 状态同理。

@@ -2,6 +2,15 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，版本号遵循语义化版本。
 
+## [Unreleased]
+
+### Changed
+
+- **品牌适配**：Chrome Web Store 展示名称改为 `Xlate-X`（项目名称仍为 `ChromeLocalTranslator`；GitHub 仓库随后重命名为 `Xlate-X`）；manifest 的 `name` / `short_name` / `action.default_title`、Popup、Options、划词浮层与右键菜单统一使用新展示名称；README 与 PRIVACY 增加项目名/产品名映射说明。
+- **仓库地址迁移**：GitHub 仓库由 `ChromeLocalTranslator` 重命名为 `Xlate-X`，同步更新 README CI 徽章与 CHANGELOG 发布链接等仓库地址引用；内部标识符、产物文件名与历史文档保持不变。
+- **最低 Chrome 版本提升至 138**：`minimum_chrome_version` 由 128 调整为 138；移除 Chrome 128–137 的实验版 `window.ai` 兼容通道及 `capabilities()` / `canTranslate()` 旧分支，仅使用官方全局 `Translator` / `LanguageDetector` 的 `availability()` / `create()`；保留 API 能力检测与模型下载失败、用户手势、语言对不支持、取消等异常处理。
+- **隐私文案与文档修正**：准确区分扩展自身不包含网络请求代码与 Chrome 浏览器自身模型下载行为；明确整页翻译只读取 `title` / `alt` / `placeholder` / `aria-*` 等 DOM 属性而不读取输入框用户输入的 `value`；明确缓存保存原文前 80 字符预览（原文不超过 80 字符时即完整原文）；补充当前标签页 URL 的本地判断用途、可选 iframe 翻译与自动提示授权说明。
+
 ## [1.2.0] — 2026-12-16
 
 ### Added
@@ -250,9 +259,9 @@
 - 无痕模式不支持。
 - 已翻译页面再次翻译会先恢复再重译（幂等，但有重建开销）。
 
-[1.2.0]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.2.0
-[1.1.0]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.1.0
-[1.0.3]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.3
-[1.0.2]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.2
-[1.0.1]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.1
-[1.0.0]: https://github.com/xiaoeyv/ChromeLocalTranslator/releases/tag/v1.0.0
+[1.2.0]: https://github.com/xiaoeyv/Xlate-X/releases/tag/v1.2.0
+[1.1.0]: https://github.com/xiaoeyv/Xlate-X/releases/tag/v1.1.0
+[1.0.3]: https://github.com/xiaoeyv/Xlate-X/releases/tag/v1.0.3
+[1.0.2]: https://github.com/xiaoeyv/Xlate-X/releases/tag/v1.0.2
+[1.0.1]: https://github.com/xiaoeyv/Xlate-X/releases/tag/v1.0.1
+[1.0.0]: https://github.com/xiaoeyv/Xlate-X/releases/tag/v1.0.0

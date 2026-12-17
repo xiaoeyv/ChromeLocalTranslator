@@ -48,7 +48,7 @@
 
 主链路：`Popup → SW（校验 sender.url / sender.id，剥离或补齐 tabId）→ injector.sendToTab → CS`；CS 只有**一个** `chrome.runtime.onMessage` 监听器，按 `message.type` 分派，新消息类型加进 `MSG_TYPES` 和该 switch 即可，不要再注册独立监听器。`page.lang` 是例外，SW 直接用 `executeScript({func})` 读 DOM lang。
 
-所有页面消息固定 `frameId: 0`：`injector.js` 的 `ping()`、`sendToTab()` 显式传 `{frameId:0}`，`executeScript` 传 `frameIds:[0]`。信封里没有 frame 字段，`sender.frameId` 从未被读取。iframe 元素在 `dom-rules.js` 的 `SKIP_TAGS` 中，子文档不注入、不遍历；诊断里的 `frames` 只是计数。相关页面状态都是 per-document / per-injected-instance，没有跨帧聚合。
+默认只处理顶层 frame（`frameId: 0`）：`injector.js` 的 `ping()`、`sendToTab()` 显式传 `{frameId:0}`，`executeScript` 传 `frameIds:[0]`。开启 `translateIframes` 后由 `injector.js` 枚举可访问子帧，`router.js` 按帧下发并聚合结果（信封可选 `frameId` 字段，顶层不写入以保持协议兼容）；iframe 元素仍在 `dom-rules.js` 的 `SKIP_TAGS` 中，子文档由独立内容脚本实例处理，预算按可达帧数等分，单帧失败不阻断其他帧。
 
 ### 内容脚本注入与幂等
 
@@ -56,7 +56,7 @@
 
 ### 引擎兼容与语言策略
 
-`src/content/engine/api.js` 是唯一的 AI API 兼容层：Chrome 138+ 走全局 `Translator` / `LanguageDetector`，128–137 走实验版 `window.ai`；`audit.cjs` 只允许该文件中出现 `window.ai`。引擎只能活在 window 上下文且要求安全上下文，`http://` 会得到 `E_INSECURE_CONTEXT`。首次模型下载需要 sticky activation，只能在 Options 触发；页面内 `NotAllowedError` 归为 `E_NEED_USER_GESTURE` 并引导到设置页。`CLT.LANGUAGES` 是扩展支持语言的唯一来源，新增语言必须在此登记（Options/Popup/校验/下载面板自动跟随）。整页自动源语言优先读 `<html lang>` / 最近 `[lang]`，只有页面没声明才回退检测模型；划词始终用检测模型。
+`src/content/engine/api.js` 是唯一的 AI API 兼容层：仅使用 Chrome 138+ 官方全局 `Translator` / `LanguageDetector`（`availability()` / `create()`），不再包含 Chrome 128–137 实验版 `window.ai` 通道；`audit.cjs` 禁止任何源码引用 `window.ai`。引擎只能活在 window 上下文且要求安全上下文，`http://` 会得到 `E_INSECURE_CONTEXT`。首次模型下载需要 sticky activation，只能在 Options 触发；页面内 `NotAllowedError` 归为 `E_NEED_USER_GESTURE` 并引导到设置页。`CLT.LANGUAGES` 是扩展支持语言的唯一来源，新增语言必须在此登记（Options/Popup/校验/下载面板自动跟随）。整页自动源语言优先读 `<html lang>` / 最近 `[lang]`，只有页面没声明才回退检测模型；划词始终用检测模型。
 
 ### 整页翻译
 
@@ -68,7 +68,7 @@
 
 ### 设置与缓存
 
-设置链路是三处一致性约束：`CLT.DEFAULT_SETTINGS`（`constants.js`）→ `settings.js` 的 `FIELD_VALIDATORS` → Options 的 `readForm()`；`audit.cjs` 会静态交叉核对，漏一处就 FAIL。`settings.set` 只允许扩展页发起。缓存位于扩展 origin 的 IndexedDB，键为 `v1|源|目标|原文 SHA-256`，只存译文、哈希和 80 字符预览，按 LRU 淘汰；读写失败一律降级为未命中，不影响翻译。`CLT.CACHE_VERSION` 提升即整体失效旧键。
+设置链路是三处一致性约束：`CLT.DEFAULT_SETTINGS`（`constants.js`）→ `settings.js` 的 `FIELD_VALIDATORS` → Options 的 `readForm()`；`audit.cjs` 会静态交叉核对，漏一处就 FAIL。`settings.set` 只允许扩展页发起。缓存位于扩展 origin 的 IndexedDB，键为 `v1|源|目标|原文 SHA-256`，只存完整译文、哈希和原文前 80 字符预览（短文本预览可能等于完整原文），按 LRU 淘汰；读写失败一律降级为未命中，不影响翻译。`CLT.CACHE_VERSION` 提升即整体失效旧键。
 
 ### 发布同步
 

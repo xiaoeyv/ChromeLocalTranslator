@@ -92,7 +92,7 @@ dictionary TranslatorTranslateOptions { AbortSignal signal; };
 >
 > **推论 2**：语言列表里是 `zh` 和 `zh-Hant`，**没有 `zh-Hans`**。UI 默认目标语言用"简体中文"，内部需规范化 `zh-Hans → zh`、`zh-Hant → zh-Hant`，同时保留用户可见语义。
 >
-> **推论 3（版本适配）**：官方 138+ 稳定 API 是全局 `Translator` / `LanguageDetector`；138 之前是 `window.ai.translator` / `window.ai.languageDetector` 实验通道（`capabilities()` / `canTranslate()`）。`src/content/engine/api.js` 是唯一允许接触两种底层形态的抽象层，向上暴露统一的 availability / create / translate / detect / destroy 接口；上层业务严禁直接访问底层命名空间。发布审计只允许 `api.js` 引用旧版命名空间。Chrome 138 起 `QuotaExceededError` 从「带 name 的 DOMException」升级为 DOMException 派生接口，抽象层同时识别两种形态。抽象层还归一化三类真实差异：语言标签/方向（`languageTagCandidates`、`languageAvailable` 参数顺序兜底）、流式块（增量片段与累积全量统一为增量输出）、检测器字段（`language/lang/locale` + `confidence/score/probability`，按置信度重排）。
+> **推论 3（版本适配）**：项目最低支持桌面版 Chrome 138，仅使用官方全局 `Translator` / `LanguageDetector`（`availability()` / `create()`）。Chrome 128–137 的实验版 `window.ai.translator` / `window.ai.languageDetector` 通道已移除；`src/content/engine/api.js` 是统一抽象层，向上暴露 availability / create / translate / detect / destroy 接口，上层业务不得直接访问底层命名空间；发布审计禁止任何源码引用 `window.ai`。Chrome 138 起 `QuotaExceededError` 为 DOMException 派生接口，抽象层同时识别 name/code 形态以避免误判。抽象层还归一化语言标签候选、流式块（增量片段与累积全量统一为增量输出）与检测结果字段（按置信度重排）。
 
 ### 1.3 Language Detector API
 
@@ -166,7 +166,7 @@ dictionary TranslatorTranslateOptions { AbortSignal signal; };
 | 扩展的其余一切行为 | **不联网** | 无 `fetch` / `XMLHttpRequest` / 远程脚本 / 遥测 |
 
 对外文案禁止写"完全离线"，正确表述：
-> "翻译在你的设备上完成，文本不会离开浏览器。首次使用某个语言对时，Chrome 需要联网下载该语言模型（一次性的，由浏览器完成）；下载完成后，翻译全程离线。"
+> "翻译由浏览器内置 API 在设备端处理，扩展不会主动向第三方发送待翻译文本。Chrome 首次使用某个语言对时可能需要联网下载该语言模型（由 Chrome 管理）；下载完成后，翻译可在设备端离线进行，但浏览器自身仍可能联网。"
 
 应写进 README"限制"章节的补充事实：
 - Chrome 160 起会自动移除**连续 45 天未使用**的内置模型；可用存储 **< 10 GB** 时模型也会被移除 → 再次使用会重新下载。
@@ -389,7 +389,7 @@ type Settings = {
 
 | code | 触发条件 | 用户可见文案方向 | retryable |
 |---|---|---|---|
-| `E_UNSUPPORTED` | 现代/旧版 API 通道都不可用 | 需 Chrome 128+ 桌面版（138+ 原生 API） | ✗ |
+| `E_UNSUPPORTED` | 官方内置翻译 API 不可用 | 需桌面版 Chrome 138+ | ✗ |
 | `E_INSECURE_CONTEXT` | 页面为 http:// | 该页面不支持本地翻译 | ✗ |
 | `E_PAIR_UNAVAILABLE` | `availability() === 'unavailable'` | 该语言对不支持 | ✗ |
 | `E_NEED_USER_GESTURE` | `create()` 抛 `NotAllowedError` | 去设置下载模型 | ✓（下载后） |
@@ -470,7 +470,7 @@ ChromeLocalTranslator/
 ```jsonc
 {
   "manifest_version": 3,
-  "minimum_chrome_version": "128",
+  "minimum_chrome_version": "138",
   "permissions": ["contextMenus", "storage", "scripting", "activeTab"],
   "host_permissions": [],
   "optional_permissions": [],
@@ -705,7 +705,7 @@ page.restore:
 ### 7.2 Phase 1 准入条件（Definition of Ready）
 
 - [ ] §6.2 的 P1–P9 已在本机跑过并回填结果（至少 P1/P2/P3/P5/P6/P7）。
-- [ ] 确认本机 Chrome ≥ 128 桌面版（建议 138+），且 `chrome://on-device-internals` 中 `en→zh` 模型可下载。
+- [ ] 确认本机为桌面版 Chrome ≥ 138，且 `chrome://on-device-internals` 中 `en→zh` 模型可下载。
 - [ ] 确认目标语言内部用 `zh`（展示为"简体中文"）。
 - [ ] 接受"Popup 不做模型下载、只做状态与跳转"的交互决策。
 - [ ] 接受"零 host 权限 + activeTab 按需注入"的权限取舍（代价见 §4.2）。
@@ -714,7 +714,7 @@ page.restore:
 
 - 任何 `manifest.json` / JS / HTML / CSS 实现（Phase 1 起）。
 - UI Design Specification（颜色/字体/间距/组件/交互状态）——按约定在**进入 UI 开发阶段时基于 Apple Design Skill 单独产出**，届时再定 Popup 紧凑面板与浮层卡片的具体视觉规范。
-- iframe / Shadow DOM 内部内容翻译、PDF 翻译、图片翻译、字幕翻译（v2 候选）。
+- PDF 翻译、图片翻译、字幕翻译（v2 候选；可选 iframe 翻译与 Shadow DOM 已实现）。
 
 ---
 
