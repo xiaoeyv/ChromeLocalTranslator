@@ -856,6 +856,7 @@
 
   async function init() {
     ui.version.textContent = `v${chrome.runtime.getManifest().version}`;
+    bindSectionNavigation();
     populateSelects();
     detectEnvironment();
     setupModelPanel();
@@ -884,6 +885,21 @@
     await refreshPair();
     await refreshCache();
     renderStats();
+  }
+
+  function bindSectionNavigation() {
+    const links = Array.from(document.querySelectorAll('.section-nav a[href^="#"]'));
+    for (const link of links) {
+      link.addEventListener('click', (event) => {
+        const id = link.getAttribute('href');
+        const target = id ? document.querySelector(id) : null;
+        if (!target) return;
+        event.preventDefault();
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+        history.replaceState(null, '', id);
+      });
+    }
   }
 
   init().catch((err) => {
