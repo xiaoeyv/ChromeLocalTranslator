@@ -171,18 +171,114 @@
     ['动态内容已达上限', 'Dynamic content limit reached'], ['仅处理了部分内容', 'Only part of the content was processed'], ['已达到页面预算', 'Page budget reached'],
     ['正在翻译', 'Translating'], ['已处理', 'Processed'], ['已翻译', 'Translated'], ['待滚动', 'Waiting to scroll'], ['待处理', 'pending'],
     ['去重', 'deduplicated'], ['已创建', 'created'], ['已释放', 'released'], ['令牌', 'tokens'], ['限流关闭', 'rate limit off'],
-    ['帧', 'frames'], ['段', 'segments'], ['条', 'entries'], ['约', 'about'], ['默认', 'default']
+    ['帧', 'frames'], ['段', 'segments'], ['条', 'entries'], ['约', 'about'], ['默认', 'default'],
+    ['查看、下载或清理语言包。', 'View, download, or remove language packs.'],
+    ['可用', 'Available'], ['不可用', 'Unavailable'], ['未知', 'Unknown'], ['是（chrome-extension://）', 'Yes (chrome-extension://)'], ['否', 'No'],
+    ['空', 'Empty'], ['正在统计', 'Calculating'], ['清空缓存', 'Clear cache'], ['缓存统计不可用', 'Cache statistics unavailable'],
+    ['清空失败', 'Clear failed'], ['缓存已在下方关闭：不会读写，也不会淘汰已有条目。', 'Cache is disabled below: existing entries will not be read, written, or evicted.'],
+    ['Chrome 语言管理', 'Chrome language management'], ['管理语言', 'Manage languages'], ['一键下载全部', 'Download all'],
+    ['当前设备不支持语言检测，请在偏好设置中手动指定源语言。', 'Language detection is not supported on this device. Choose a source language manually in Settings.'],
+    ['检测模型正在下载，等待其完成即可。', 'The detection model is downloading. Please wait for it to finish.'],
+    ['点击下载检测模型（需要联网，约一次即可）。', 'Click to download the detection model. An internet connection is required.'],
+    ['源语言与目标语言相同，不需要翻译模型。', 'Source and target languages are the same; no translation model is needed.'],
+    ['当前设备不支持该语言对，请更换目标语言。', 'This device does not support this language pair. Choose another target language.'],
+    ['该语言对正在下载，保持本页打开直到完成。', 'This language pair is downloading. Keep this page open until it finishes.'],
+    ['点击后由 Chrome 下载该语言对模型，期间请保持本页打开。', 'Chrome will download this language model after you click. Keep this page open during the download.'],
+    ['重新下载失败项', 'Retry failed downloads'], ['批量下载中断：', 'Batch download interrupted: '], ['未知错误', 'Unknown error'],
+    ['正在准备', 'Preparing'], ['批量下载中', 'Batch download in progress'], ['正在准备', 'Preparing'],
+    ['已完成', 'Completed'], ['下载中', 'Downloading'], ['待下载', 'Pending'], ['失败', 'Failed'],
+    ['正在打开设置页…', 'Opening Settings…'], ['去设置页下载', 'Download in Settings'],
+    ['已打开设置页，可一键下载', 'Settings opened. You can download'], ['个缺失模型', ' missing models'],
+    ['没有可翻译的内容', 'No translatable content'], ['页面已是目标语言', 'The page is already in the target language'],
+    ['首屏已翻译，其余内容滚动时继续', 'The visible content is translated. More will translate as you scroll'],
+    ['部分内容缺少模型未翻译', 'Some content was not translated because models are missing'],
+    ['没有内容被翻译', 'No content was translated'], ['翻译失败，请查看诊断信息', 'Translation failed. Check diagnostics'],
+    ['译文未写入页面', 'The translation could not be applied to the page'], ['部分批次失败', 'Some batches failed'],
+    ['动态内容已达上限', 'Dynamic content limit reached'], ['仅处理了部分内容', 'Only part of the content was processed'],
+    ['已达到页面预算', 'Page translation limit reached'], ['已处理', 'Processed'], ['已翻译', 'Translated'],
+    ['待滚动', 'Waiting for scroll'], ['正在翻译', 'Translating'], ['准备中…', 'Preparing…'],
+    ['翻译中', 'Translating'],
+    ['展示模式：', 'Display mode: '], ['下次翻译生效', 'takes effect next time'], ['正在准备中，请稍后再切换模式', 'Still preparing. Try changing the mode again shortly.'],
+    ['正在切换为', 'Switching to'], ['划词保护已开启：可放心划词，跳转与按钮已临时禁用', 'Selection protection is on. Page navigation and buttons are temporarily disabled.'],
+    ['已恢复页面交互', 'Page interaction restored'], ['请点击页面右下角的提示条启用模型，翻译会自动重试。', 'Click the prompt at the bottom right of the page to enable the model. Translation will retry automatically.'],
+    ['将在设置页打开下载列表。', 'The download list will open in Settings.'], ['无法读取页面地址，仍可尝试注入', 'Cannot read the page address. You can still try injecting the translator.'],
+    ['Chrome 应用商店禁止扩展注入脚本', 'The Chrome Web Store does not allow extensions to inject scripts'],
+    ['（http 页面，本地引擎不可用）', '(HTTP page; on-device translation is unavailable)'],
+    ['本地文件（需开启「允许访问文件网址」）', 'Local file (enable “Allow access to file URLs”)'],
+    ['系统页面或扩展页面不支持翻译', 'System and extension pages cannot be translated'],
+    ['当前环境不支持内置翻译 API（需要桌面版 Chrome 138+）', 'Built-in translation is unavailable. Desktop Chrome 138+ is required.'],
+    ['正在收集可翻译段落…', 'Collecting translatable text…'], ['请换一个普通网页后重试', 'Try again on a regular webpage'],
+    ['已恢复原文（清理', 'Original restored (removed'], ['处译文）', ' translated items)'],
+    ['正在开启划词保护…', 'Enabling selection protection…'], ['正在恢复页面交互…', 'Restoring page interaction…'],
+    ['启用缓存', 'Enable cache'], ['命中缓存时直接复用译文，不调用模型，也不产生新的推理开销。', 'Cached translations are reused without calling the model or using inference resources.'],
+    ['条目上限', 'Maximum entries'], ['页面不是目标语言时自动打开面板', 'Open the panel automatically when the page is not in the target language'],
+    ['默认展示模式', 'Default display mode'], ['沉浸式（译文直接替换原文）', 'Immersive (replace the original with the translation)'],
+    ['双语对照（保留原文 + 插入译文）', 'Bilingual (keep the original and insert the translation)'],
+    ['处理动态新增内容', 'Translate dynamically added content'], ['翻译 iframe 内部内容', 'Translate content inside iframes'],
+    ['推理限流', 'Inference rate limit'], ['启用推理限流', 'Enable inference rate limit'],
+    ['每秒补充令牌', 'Tokens replenished per second'], ['令牌桶容量（突发）', 'Token bucket capacity (burst)'],
+    ['调试模式', 'Debug mode'], ['在本地控制台显示原始错误详情。', 'Show detailed errors in the local console.'],
+    ['Phase 2 · 引擎', 'Phase 2 · Engine'], ['Phase 4 生效', 'enabled in Phase 4'],
+    ['令牌桶容量（突发）', 'Token bucket capacity (burst)']
   ];
+
+  LEGACY_REPLACEMENTS.sort((a, b) => b[0].length - a[0].length);
 
   const originalText = new WeakMap();
   const originalAttributes = new WeakMap();
   let observer = null;
   let translating = false;
 
+  function translateDynamicText(value) {
+    let result = value;
+    const patterns = [
+      [/^(\d+) 条$/, '$1 entries'],
+      [/^(\d+) 令牌\/秒（约 (\d[\d,]*) 字符\/秒(，默认)?）$/, (_, count, chars, isDefault) => `${count} tokens/sec (about ${chars} characters/sec${isDefault ? ', default' : ''})`],
+      [/^(\d+) 令牌（约 (\d[\d,]*) 字符(，默认)?）$/, (_, count, chars, isDefault) => `${count} tokens (about ${chars} characters${isDefault ? ', default' : ''})`],
+      [/^engine: (\d+) 个实例 · 队列 (\d+) 待处理(.*?) · 已创建 (\d+) \/ 已释放 (\d+)$/, (_, instances, pending, suffix, created, released) => {
+        const detail = suffix.replace(' · 限流关闭', ' · rate limit off').replace(/ · 令牌 (\d+)\/(\d+)（([\d.]+)\/s）/, ' · tokens $1/$2 ($3/s)').replace(/ · 去重 (\d+)/, ' · deduplicated $1');
+        return `Engine: ${instances} instances · Queue: ${pending} pending${detail} · Created ${created} / released ${released}`;
+      }],
+      [/^已清空 (\d+) 条缓存$/, '$1 cache entries cleared'],
+      [/^已处理 (\d+)\/(\d+) 段$/, '$1/$2 segments processed'],
+      [/^已翻译 (\d+) 段$/, '$1 segments translated'],
+      [/^失败 (\d+) 段$/, '$1 segments failed'],
+      [/^待滚动 (\d+) 段$/, '$1 segments waiting for scroll'],
+      [/^正在翻译 (\d+)\/(\d+) 段$/, 'Translating $1/$2 segments'],
+      [/^已完成 (\d+)\/(\d+)，失败：(.*)。进度也可在下方「语言模型」面板查看。$/, (_, done, total, failures) => `${done}/${total} completed; failed: ${failures}. See progress in the Language models panel below.`],
+      [/^已完成 (\d+)\/(\d+)。进度也可在下方「语言模型」面板查看。$/, '$1/$2 completed. See progress in the Language models panel below.'],
+      [/^已打开设置页，可一键下载 (\d+) 个缺失模型$/, '$1 missing models are ready to download in Settings'],
+      [/^已恢复原文（清理 (\d+) 处译文）$/, 'Original restored (removed $1 translations)'],
+      [/^约 (.+) · 覆盖 (\d+) 个语言对 · 上限 (\d+) 条（已用 (\d+)%）(?: · 另有 (\d+) 条旧版本缓存待清理)?$/, (_, size, pairs, max, used, stale) => `About ${size} · ${pairs} language pairs · limit ${max} entries (${used}% used)${stale ? ` · ${stale} old cache entries to clear` : ''}`],
+      [/^正在准备 (\d+) 个模型…$/, 'Preparing $1 models…']
+    ];
+    const dynamicFragments = [
+      [/(已处理) (\d+)\/(\d+) 段/g, '$2/$3 segments processed'],
+      [/(已翻译) (\d+) 段/g, '$2 segments translated'],
+      [/(失败) (\d+) 段/g, '$2 segments failed'],
+      [/(待滚动) (\d+) 段/g, '$2 segments waiting for scroll'],
+      [/正在翻译 (\d+)\/(\d+) 段/g, 'Translating $1/$2 segments'],
+      [/ · (\d+)\/(\d+) 帧/g, ' · $1/$2 frames'],
+      [/ · 另有 (\d+) 条旧版本缓存待清理/g, ' · $1 outdated cache entries to clear']
+    ];
+    for (const [pattern, replacement] of dynamicFragments) result = result.replace(pattern, replacement);
+    for (const [pattern, replacement] of patterns) result = result.replace(pattern, replacement);
+    return result;
+  }
+
   function replaceLegacyText(value, language) {
     if (language !== 'en' || typeof value !== 'string') return value;
+    const dynamic = translateDynamicText(value);
+    if (dynamic !== value) return dynamic;
     let result = value;
-    for (const [from, to] of LEGACY_REPLACEMENTS) result = result.split(from).join(to);
+    for (const [from, to] of LEGACY_REPLACEMENTS) {
+      const cjkLength = (from.match(/[\u3400-\u9fff]/g) || []).length;
+      if (cjkLength > 0 && cjkLength < 3) {
+        if (result === from) result = to;
+        continue;
+      }
+      result = result.split(from).join(to);
+    }
     return result;
   }
 
