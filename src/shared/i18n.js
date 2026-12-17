@@ -119,8 +119,26 @@
     ['一键下载模型', 'Download model'], ['打开设置', 'Open settings'], ['手动指定源语言', 'Set source language manually'],
     ['翻译超时，请重试', 'Translation timed out; please try again'], ['本机推理未在 30 秒内返回', 'On-device inference did not return within 30 seconds'],
     ['缺少源语言或目标语言', 'Source or target language is missing'], ['翻译队列已满，请稍后重试', 'Translation queue is full; please try again later'],
+    ['当前浏览器不支持内置 AI 翻译，需要桌面版 Chrome 138+', 'Built-in AI translation is not supported; desktop Chrome 138+ is required'],
+    ['该页面不是安全上下文（http），无法调用本地翻译', 'This page is not a secure context (http); on-device translation is unavailable'],
+    ['当前设备不支持该语言对', 'This device does not support this language pair'],
+    ['语言模型尚未下载，请在设置页「语言模型」中下载对应语言对', 'The language model is not downloaded; download the language pair in Settings > Language models'],
+    ['语言模型下载失败，请检查网络或磁盘空间后重试', 'Language model download failed; check your connection or disk space and try again'],
+    ['文本过长，超出当前模型可处理的长度', 'The text is too long for the current model'],
+    ['当前页面禁止扩展注入脚本（系统页面、应用商店或未授权页面）', 'This page does not allow extension scripts (system page, Web Store, or unauthorized page)'],
+    ['请先在页面上选中要翻译的文本', 'Select text on the page first'], ['已有翻译任务正在进行中', 'A translation task is already in progress'],
+    ['操作已取消', 'Operation cancelled'], ['请求格式不合法', 'Invalid request format'], ['请求超时，请重试', 'Request timed out; please try again'],
+    ['发生未知错误，请稍后重试', 'An unknown error occurred; please try again later'], ['无法可靠识别源语言，请在设置中手动指定', 'The source language could not be identified reliably; choose it manually in Settings'],
+    ['当前设备不支持该语言对，请更换语言对', 'This device does not support this language pair; choose another pair'], ['模型加载超时，请重试', 'Model loading timed out; please try again'],
+    ['翻译队列已满，请稍后重试', 'Translation queue is full; please try again later'], ['扩展已更新，请刷新页面后重试', 'The extension was updated; refresh the page and try again'],
+    ['接收方未返回响应', 'The receiver did not return a response'], ['响应格式不合法', 'Invalid response format'],
+    ['脚本已注入但未响应，请刷新页面后重试', 'The script was injected but did not respond; refresh the page and try again'],
+    ['内容脚本未返回响应', 'The content script did not return a response'], ['打开设置页失败，请手动打开「偏好设置与模型管理」', 'Could not open Settings; open Preferences & model management manually'],
     ['本地模型已下载，但 Chrome 要求在当前页面点击一次才能启用。', 'The local model is downloaded, but Chrome requires one click on this page to enable it.'],
     ['启用并重试翻译', 'Enable and retry translation'], ['正在准备模型…', 'Preparing model…'],
+    ['当前页面不支持脚本注入', 'Script injection is not supported on this page'], ['已开启（部分 iframe 不可达）', 'Enabled (some iframes are unreachable)'],
+    ['已开启：页面跳转与按钮已临时禁用', 'Enabled: page navigation and buttons are temporarily disabled'], ['关闭 · 点击后临时禁用页面跳转与按钮', 'Off · click to temporarily disable page navigation and buttons'],
+    ['正在切换…', 'Switching…'],
     ['调用 Chrome 内置 API 翻译。', 'Translate with Chrome built-in APIs.'], ['当前环境无法使用：需要桌面版 Chrome 138+。', 'Unavailable in this environment: desktop Chrome 138+ is required.'],
     ['API 可用。在下方「语言模型」下载模型使用。', 'API available. Download models in the “Language models” section below.'],
     ['命中缓存时直接复用译文，不调用模型，也不产生新的推理开销。', 'Cached translations are reused directly without calling the model or using inference resources.'],
@@ -157,6 +175,7 @@
   ];
 
   const originalText = new WeakMap();
+  const originalAttributes = new WeakMap();
   let observer = null;
   let translating = false;
 
@@ -184,6 +203,20 @@
       const state = originalText.get(textNode);
       state.translated = next;
       if (current !== next) textNode.nodeValue = next;
+    }
+    const elements = root.querySelectorAll ? root.querySelectorAll('[title],[aria-label]') : [];
+    for (const element of elements) {
+      for (const attribute of ['title', 'aria-label']) {
+        if (!element.hasAttribute(attribute) || element.hasAttribute('data-i18n-attr')) continue;
+        let values = originalAttributes.get(element);
+        if (!values) {
+          values = {};
+          originalAttributes.set(element, values);
+        }
+        if (!Object.prototype.hasOwnProperty.call(values, attribute)) values[attribute] = element.getAttribute(attribute);
+        const original = values[attribute];
+        element.setAttribute(attribute, language === 'en' ? replaceLegacyText(original, language) : original);
+      }
     }
     translating = false;
   }
@@ -222,7 +255,13 @@
       observer = new MutationObserver(() => {
         if (!translating) translateLegacy(document, CLT.currentLanguage);
       });
-      observer.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true });
+      observer.observe(document.body || document.documentElement, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['title', 'aria-label']
+      });
     }
   }
 
