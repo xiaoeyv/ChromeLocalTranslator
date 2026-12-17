@@ -15,6 +15,10 @@
 
   const CLT = globalThis.CLT;
   const { ERROR_CODES, LIMITS } = CLT;
+  const uiText = (value) =>
+    CLT && CLT.I18N && typeof CLT.I18N.translateText === 'function'
+      ? CLT.I18N.translateText(value)
+      : value;
 
   const STATUS = {
     IDLE: 'idle',
@@ -1898,10 +1902,10 @@
       );
 
       const text = document.createElement('div');
-      text.textContent = '本地模型已下载，但 Chrome 要求在当前页面点击一次才能启用。';
+      text.textContent = uiText('本地模型已下载，但 Chrome 要求在当前页面点击一次才能启用。');
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = '启用并重试翻译';
+      button.textContent = uiText('启用并重试翻译');
       button.setAttribute(
         'style',
         'margin-top:8px;width:100%;padding:7px 10px;border:0;border-radius:7px;background:#0a84ff;' +
@@ -1933,7 +1937,7 @@
       if (this.activationBusy) return;
       this.activationBusy = true;
       button.disabled = true;
-      button.textContent = '正在准备模型…';
+      button.textContent = uiText('正在准备模型…');
 
       const models = Array.from(this.missingModels.values());
       const source = this.pairInfo.src;

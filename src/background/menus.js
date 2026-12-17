@@ -12,14 +12,22 @@
   const { MENU_IDS, MSG_TYPES } = CLT;
 
   function createMenus() {
-    chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.removeAll(async () => {
       // 忽略 removeAll 的 lastError（首次安装时无菜单可删）
       void chrome.runtime.lastError;
+
+      let language = CLT.getDefaultUiLanguage ? CLT.getDefaultUiLanguage() : 'en';
+      try {
+        const settings = await CLT.bg.getSettings();
+        language = settings.language === 'zh' ? 'zh' : 'en';
+      } catch (err) {
+        // Keep the locale fallback when storage is unavailable during startup.
+      }
 
       chrome.contextMenus.create(
         {
           id: MENU_IDS.TRANSLATE_SELECTION,
-          title: '翻译选中文本（Xlate-X）',
+          title: language === 'zh' ? '翻译选中文本（Xlate-X）' : 'Translate selected text (Xlate-X)',
           contexts: ['selection']
         },
         () => {
@@ -53,6 +61,7 @@
       text: selectedText,
       src: settings.sourceLang,
       tgt: settings.targetLang,
+      language: settings.language,
       rateLimitEnabled: settings.rateLimitEnabled !== false,
       rateLimitRefill: Number.isInteger(settings.rateLimitRefill)
         ? settings.rateLimitRefill
@@ -71,4 +80,5 @@
   CLT.bg = CLT.bg || {};
   CLT.bg.setupContextMenus = setupContextMenus;
   CLT.bg.handleMenuClick = handleMenuClick;
+  CLT.bg.refreshContextMenus = createMenus;
 })();

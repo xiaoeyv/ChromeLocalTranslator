@@ -18,6 +18,7 @@
   /** 顺序敏感：被依赖的模块必须排在 content.js 之前 */
   const CONTENT_FILES = Object.freeze([
     'src/shared/constants.js',
+    'src/shared/i18n.js',
     'src/shared/messages.js',
     'src/content/engine/lang.js',
     'src/content/engine/api.js',

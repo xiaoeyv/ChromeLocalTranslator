@@ -98,7 +98,50 @@
     ['将在设置页打开下载列表。', 'The download list will open in settings.'], ['无法读取页面地址，仍可尝试注入', 'Cannot read the page address; injection can still be attempted'],
     ['Chrome 应用商店禁止扩展注入脚本', 'The Chrome Web Store does not allow extensions to inject scripts'], ['本地文件（需开启「允许访问文件网址」）', 'Local file (enable “Allow access to file URLs”)'],
     ['系统页面或扩展页面不支持翻译', 'System and extension pages cannot be translated'], ['请换一个普通网页后重试', 'Try again on a regular web page'],
-    ['页面不是目标语言时自动打开面板', 'Open the panel automatically when the page is not in the target language']
+    ['页面不是目标语言时自动打开面板', 'Open the panel automatically when the page is not in the target language'],
+    ['划词翻译', 'Selection translation'], ['关闭', 'Close'], ['复制', 'Copy'], ['已复制', 'Copied'], ['复制失败', 'Copy failed'],
+    ['剪贴板不可用，请手动选中译文复制', 'Clipboard unavailable; select and copy the translation manually'], ['正在翻译…', 'Translating…'],
+    ['本机推理', 'On-device inference'], ['缓存命中', 'Cache hit'], ['原文已是目标语言', 'Original is already in the target language'],
+    ['需要下载模型', 'Model download required'], ['语言对不可用', 'Language pair unavailable'], ['环境不支持', 'Environment unsupported'],
+    ['非安全上下文', 'Insecure context'], ['文本过长', 'Text too long'], ['超时', 'Timed out'], ['已取消', 'Cancelled'], ['未完成', 'Not completed'],
+    ['一键下载模型', 'Download model'], ['打开设置', 'Open settings'], ['手动指定源语言', 'Set source language manually'],
+    ['翻译超时，请重试', 'Translation timed out; please try again'], ['本机推理未在 30 秒内返回', 'On-device inference did not return within 30 seconds'],
+    ['缺少源语言或目标语言', 'Source or target language is missing'], ['翻译队列已满，请稍后重试', 'Translation queue is full; please try again later'],
+    ['本地模型已下载，但 Chrome 要求在当前页面点击一次才能启用。', 'The local model is downloaded, but Chrome requires one click on this page to enable it.'],
+    ['启用并重试翻译', 'Enable and retry translation'], ['正在准备模型…', 'Preparing model…'],
+    ['调用 Chrome 内置 API 翻译。', 'Translate with Chrome built-in APIs.'], ['当前环境无法使用：需要桌面版 Chrome 138+。', 'Unavailable in this environment: desktop Chrome 138+ is required.'],
+    ['API 可用。在下方「语言模型」下载模型使用。', 'API available. Download models in the “Language models” section below.'],
+    ['命中缓存时直接复用译文，不调用模型，也不产生新的推理开销。', 'Cached translations are reused directly without calling the model or using inference resources.'],
+    ['需要授权读取页面语言（只读取 <html lang> 与一小段正文样本，不离开本机，也不上传）。未授权时该功能保持关闭，其他行为不变。', 'Permission is required to read the page language (only <html lang> and a small text sample are read locally and never uploaded). Without permission, this feature stays off.'],
+    ['默认关闭，只处理顶层页面。开启后会逐帧注入并翻译可访问的 iframe；跨域受限或沙箱帧自动跳过。总预算按可达帧数等分，每个帧只读取自己的文档。', 'Off by default; only the top-level page is processed. When enabled, accessible iframes are injected and translated; cross-origin and sandboxed frames are skipped. The budget is divided across reachable frames.'],
+    ['开启后会监听页面变化并翻译新增段落，受数量预算限制（Phase 4 生效）。', 'When enabled, page changes are watched and new paragraphs are translated within the unit budget.'],
+    ['整页翻译时阅读区的呈现方式。两种模式都能一键恢复原文；Popup 里可以针对当前页临时切换，不会改动这里的默认值。', 'How the reading area is displayed during page translation. Both modes can restore the original; Popup changes apply only to the current page.'],
+    ['开启后按令牌桶限制单位时间送入模型的文本量，避免整页/动态翻译把本地推理压满；划词（用户主动操作）始终优先，不受后台限流排队影响。关闭后仅受并发与模型本身速度限制。', 'Use a token bucket to limit text sent to the model per unit of time. User-initiated selection translation always takes priority. When off, only concurrency and model speed apply.'],
+    ['1 个令牌约等于 250 字符（短文本最低按 0.2 个令牌计）。令牌补充越快，整页与动态翻译推进越快。', 'One token is about 250 characters (short text uses at least 0.2 tokens). Faster replenishment advances page and dynamic translation faster.'],
+    ['短时间最多可累积的令牌数，决定可突发处理的文本量；单个长请求的折算上限也不会超过该容量。', 'The maximum tokens accumulated for bursts; a single long request is also capped at this capacity.'],
+    ['设置在下一次整页翻译或划词请求时生效（已打开页面会收到新的限流配置）。', 'Changes take effect on the next page or selection translation request.'],
+    ['在本地控制台显示原始错误详情。', 'Show raw error details in the local console.'],
+    ['部分设置被拒绝：', 'Some settings were rejected: '], ['设置页初始化失败，请刷新重试', 'Settings initialization failed; refresh and try again'],
+    ['检测模型已就绪，「自动检测」源语言可直接使用。', 'The detector model is ready; automatic source-language detection is available.'],
+    ['当前设备不支持语言检测，请在偏好设置中手动指定源语言。', 'This device does not support language detection; choose a source language manually in preferences.'],
+    ['检测模型正在下载，等待其完成即可。', 'The detector model is downloading; wait for it to finish.'], ['点击下载检测模型（需要联网，约一次即可）。', 'Click to download the detector model (requires an internet connection).'],
+    ['源语言与目标语言相同，不需要翻译模型。', 'The source and target languages are the same; no translation model is needed.'],
+    ['当前设备不支持该语言对，请更换目标语言。', 'This device does not support this language pair; choose another target language.'],
+    ['该语言对正在下载，保持本页打开直到完成。', 'This language pair is downloading; keep this page open until it finishes.'],
+    ['点击后由 Chrome 下载该语言对模型，期间请保持本页打开。', 'Chrome will download this language pair after you click; keep this page open during the download.'],
+    ['批量下载中断：', 'Batch download interrupted: '], ['未知错误', 'Unknown error'], ['无法打开，请手动访问', 'Unable to open; visit manually'],
+    ['授权已失效（可能在 chrome://extensions 里被撤销），请重新勾选并允许访问站点。', 'Permission expired (possibly revoked in chrome://extensions); check it again and allow site access.'],
+    ['未获得站点授权，自动提示保持关闭；下次勾选时可以再试。', 'Site permission was not granted; automatic prompts remain off. Try again next time.'],
+    ['未授权，已保持关闭', 'Not authorized; kept off'], ['已关闭自动提示，并撤销了站点授权。', 'Automatic prompts are off and site permission was revoked.'],
+    ['已恢复原文', 'Original restored'], ['正在切换为', 'Switching to'], ['展示模式：', 'Display mode: '], ['下次翻译生效', 'effective next time'],
+    ['正在开启划词保护…', 'Enabling selection protection…'], ['正在恢复页面交互…', 'Restoring page interaction…'], ['已恢复页面交互', 'Page interaction restored'],
+    ['已打开设置页，可一键下载', 'Settings opened; you can download'], ['个缺失模型', ' missing models'], ['正在切换…', 'Switching…'],
+    ['部分内容缺少模型未翻译', 'Some content was not translated because models are missing'], ['没有内容被翻译', 'No content was translated'],
+    ['请查看诊断信息', 'check diagnostics'], ['译文未写入页面', 'Translation was not written to the page'], ['部分批次失败', 'Some batches failed'],
+    ['动态内容已达上限', 'Dynamic content limit reached'], ['仅处理了部分内容', 'Only part of the content was processed'], ['已达到页面预算', 'Page budget reached'],
+    ['正在翻译', 'Translating'], ['已处理', 'Processed'], ['已翻译', 'Translated'], ['待滚动', 'Waiting to scroll'], ['待处理', 'pending'],
+    ['去重', 'deduplicated'], ['已创建', 'created'], ['已释放', 'released'], ['令牌', 'tokens'], ['限流关闭', 'rate limit off'],
+    ['帧', 'frames'], ['段', 'segments'], ['条', 'entries'], ['约', 'about'], ['默认', 'default']
   ];
 
   const originalText = new WeakMap();
@@ -171,7 +214,7 @@
     }
   }
 
-  CLT.I18N = Object.freeze({ t, apply, isChineseUser, normalize });
+  CLT.I18N = Object.freeze({ t, apply, isChineseUser, normalize, translateText: (value) => replaceLegacyText(value, CLT.currentLanguage) });
   CLT.currentLanguage = 'en';
   CLT.getDefaultUiLanguage = () => isChineseUser() ? 'zh' : 'en';
 })();

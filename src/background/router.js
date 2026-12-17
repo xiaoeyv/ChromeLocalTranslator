@@ -186,6 +186,7 @@
       forwardPayload = {
         src,
         tgt,
+        language: settings.language,
         dynamic: settings.dynamicContent !== false,
         cache: settings.cacheEnabled !== false,
         mode: CLT.isRenderMode(requestedMode)
@@ -391,6 +392,7 @@
           return;
         }
         const result = await CLT.bg.updateSettings(message.payload);
+        if (result && result.settings && CLT.bg.refreshContextMenus) CLT.bg.refreshContextMenus();
         safeSend(sendResponse, CLT.messages.createSuccessResponse(message.id, result));
         return;
       }

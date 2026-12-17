@@ -12,6 +12,10 @@
   'use strict';
 
   const CLT = globalThis.CLT;
+  const uiText = (value) =>
+    CLT && CLT.I18N && typeof CLT.I18N.translateText === 'function'
+      ? CLT.I18N.translateText(value)
+      : value;
 
   const MARGIN = 12;
   const GAP = 8;
@@ -294,7 +298,7 @@
       const card = document.createElement('div');
       card.className = 'card';
       card.setAttribute('role', 'dialog');
-      card.setAttribute('aria-label', '划词翻译');
+      card.setAttribute('aria-label', uiText('划词翻译'));
 
       const head = document.createElement('div');
       head.className = 'head';
@@ -307,7 +311,7 @@
       close.className = 'close';
       close.type = 'button';
       close.textContent = '✕';
-      close.setAttribute('aria-label', '关闭');
+      close.setAttribute('aria-label', uiText('关闭'));
       close.addEventListener('click', () => this.close());
       head.append(dot, title, close);
 
@@ -331,7 +335,7 @@
       const copyBtn = document.createElement('button');
       copyBtn.className = 'btn';
       copyBtn.type = 'button';
-      copyBtn.textContent = '复制';
+      copyBtn.textContent = uiText('复制');
       copyBtn.addEventListener('click', () => this.handleCopy());
       const actionBtn = document.createElement('button');
       actionBtn.className = 'btn';
@@ -364,7 +368,7 @@
       this.parts.source.textContent = '';
       this.setHidden(this.parts.source, true);
       this.parts.body.textContent = '';
-      this.parts.statusText.textContent = '正在翻译…';
+      this.parts.statusText.textContent = uiText('正在翻译…');
       this.parts.meta.textContent = '';
       this.setHidden(this.parts.copyBtn, true);
       this.setHidden(this.parts.actionBtn, true);
@@ -385,7 +389,7 @@
       this.state = 'loading';
       this.parts.source.textContent = opts.source ? this.clip(opts.source, 240) : '';
       this.setHidden(this.parts.source, !opts.source);
-      this.parts.statusText.textContent = opts.message || '正在翻译…';
+      this.parts.statusText.textContent = uiText(opts.message || '正在翻译…');
       this.render();
     }
 
@@ -397,7 +401,7 @@
       this.setHidden(this.parts.source, !opts.source);
       this.parts.body.textContent = this.translation;
       this.parts.body.dataset.tone = 'result';
-      this.parts.meta.textContent = opts.meta || '';
+      this.parts.meta.textContent = uiText(opts.meta || '');
       this.setHidden(this.parts.copyBtn, opts.copyable === false);
       this.resetCopyLabel();
       this.render();
@@ -409,14 +413,14 @@
       this.translation = '';
       this.parts.source.textContent = opts.source ? this.clip(opts.source, 160) : '';
       this.setHidden(this.parts.source, !opts.source);
-      this.parts.body.textContent = opts.message || '翻译失败';
+      this.parts.body.textContent = uiText(opts.message || '翻译失败');
       this.parts.body.dataset.tone = 'error';
-      this.parts.meta.textContent = opts.meta || '';
+      this.parts.meta.textContent = uiText(opts.meta || '');
       this.setHidden(this.parts.copyBtn, true);
 
       const action = opts.action;
       if (action && action.label) {
-        this.parts.actionBtn.textContent = action.label;
+        this.parts.actionBtn.textContent = uiText(action.label);
         this.setHidden(this.parts.actionBtn, false);
         this.actionHandler = typeof action.onClick === 'function' ? action.onClick : null;
       } else {
@@ -519,9 +523,9 @@
       const ok = await copyText(this.translation);
 
       const btn = this.parts.copyBtn;
-      btn.textContent = ok ? '已复制' : '复制失败';
+      btn.textContent = uiText(ok ? '已复制' : '复制失败');
       btn.dataset.tone = ok ? 'ok' : '';
-      btn.title = ok ? '' : '剪贴板不可用，请手动选中译文复制';
+      btn.title = ok ? '' : uiText('剪贴板不可用，请手动选中译文复制');
 
       if (this.copyTimer) clearTimeout(this.copyTimer);
       this.copyTimer = setTimeout(() => this.resetCopyLabel(), 1600);
@@ -529,7 +533,7 @@
 
     resetCopyLabel() {
       if (!this.parts) return;
-      this.parts.copyBtn.textContent = '复制';
+      this.parts.copyBtn.textContent = uiText('复制');
       this.parts.copyBtn.dataset.tone = '';
       this.parts.copyBtn.title = '';
     }

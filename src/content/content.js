@@ -44,6 +44,12 @@
   const { MSG_TYPES, ERROR_CODES, LIMITS } = CLT;
   const PHASE = 4;
 
+  function applyUiLanguage(payload) {
+    if (payload && CLT.I18N && typeof payload.language === 'string') {
+      CLT.currentLanguage = CLT.I18N.normalize(payload.language);
+    }
+  }
+
   const card = new CLT.content.SelectionCard();
   const pageTranslator = new CLT.content.PageTranslator();
 
@@ -232,6 +238,7 @@
    * 失败不抛异常：卡片就是错误展示位（Phase 3 会补复制与更细的交互）。
    */
   async function handleSelectionTranslate(message, sendResponse) {
+    applyUiLanguage(message.payload);
     applyRateLimitSettings(message.payload);
     const payloadText = typeof message.payload?.text === 'string' ? message.payload.text : '';
     const liveText = (window.getSelection() || '').toString();
@@ -379,6 +386,7 @@
   }
 
   async function handlePageStart(message, sendResponse) {
+    applyUiLanguage(message.payload);
     const src = message.payload?.src;
     const tgt = message.payload?.tgt;
     const frameId = replyFrame(message);
