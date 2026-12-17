@@ -888,6 +888,7 @@
   }
 
   function bindSectionNavigation() {
+    if (!document || typeof document.querySelectorAll !== 'function') return;
     const links = Array.from(document.querySelectorAll('.section-nav a[href^="#"]'));
     for (const link of links) {
       link.addEventListener('click', (event) => {
