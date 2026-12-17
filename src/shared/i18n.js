@@ -215,7 +215,10 @@
         }
         if (!Object.prototype.hasOwnProperty.call(values, attribute)) values[attribute] = element.getAttribute(attribute);
         const original = values[attribute];
-        element.setAttribute(attribute, language === 'en' ? replaceLegacyText(original, language) : original);
+        const translated = language === 'en' ? replaceLegacyText(original, language) : original;
+        if (element.getAttribute(attribute) !== translated) {
+          element.setAttribute(attribute, translated);
+        }
       }
     }
     translating = false;
