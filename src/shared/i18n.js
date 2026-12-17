@@ -81,7 +81,7 @@
   // later by the model/cache panels, instead of leaving mixed-language screens.
   const LEGACY_REPLACEMENTS = [
     ['调用 Chrome 内置 API 翻译。首次使用某个语言时，由 Chrome 联网下载语言模型。', 'Translate with Chrome built-in APIs. Chrome downloads a language model the first time a language is used.'],
-    ['检测中…', 'Checking…'], ['检查', 'Check'], ['用于「自动检测」源语言。', 'Used for automatic source-language detection.'],
+    ['检测中…', 'Checking…'], ['检测中', 'Checking…'], ['检查', 'Check'], ['用于「自动检测」源语言。', 'Used for automatic source-language detection.'],
     ['模型源语言', 'Model source language'], ['模型目标语言', 'Model target language'], ['翻译模型', 'Translation model'],
     ['语言检测模型', 'Language detection model'], ['待下载的缺失模型', 'Missing models to download'], ['一键下载全部', 'Download all'],
     ['Chrome 语言管理', 'Chrome language management'], ['管理语言', 'Manage languages'], ['查看、下载或清理语言包。', 'View, download, or remove language packs.'],
@@ -160,6 +160,9 @@
     ['该语言对正在下载，保持本页打开直到完成。', 'This language pair is downloading; keep this page open until it finishes.'],
     ['点击后由 Chrome 下载该语言对模型，期间请保持本页打开。', 'Chrome will download this language pair after you click; keep this page open during the download.'],
     ['批量下载中断：', 'Batch download interrupted: '], ['未知错误', 'Unknown error'], ['无法打开，请手动访问', 'Unable to open; visit manually'],
+    ['已授权：页面语言与目标语言不同时会自动打开面板；可随时关闭，关闭时会撤销站点授权。', 'Authorized: the panel opens when the page language differs from the target language. Turn this off at any time to revoke site access.'],
+    ['已关闭自动提示，其他功能不受影响。', 'Automatic prompts are off; all other features are unaffected.'],
+    ['浏览器拒绝', 'the browser rejected the request'],
     ['授权已失效（可能在 chrome://extensions 里被撤销），请重新勾选并允许访问站点。', 'Permission expired (possibly revoked in chrome://extensions); check it again and allow site access.'],
     ['未获得站点授权，自动提示保持关闭；下次勾选时可以再试。', 'Site permission was not granted; automatic prompts remain off. Try again next time.'],
     ['未授权，已保持关闭', 'Not authorized; kept off'], ['已关闭自动提示，并撤销了站点授权。', 'Automatic prompts are off and site permission was revoked.'],
@@ -219,7 +222,25 @@
     ['每秒补充令牌', 'Tokens replenished per second'], ['令牌桶容量（突发）', 'Token bucket capacity (burst)'],
     ['调试模式', 'Debug mode'], ['在本地控制台显示原始错误详情。', 'Show detailed errors in the local console.'],
     ['Phase 2 · 引擎', 'Phase 2 · Engine'], ['Phase 4 生效', 'enabled in Phase 4'],
-    ['令牌桶容量（突发）', 'Token bucket capacity (burst)']
+    ['令牌桶容量（突发）', 'Token bucket capacity (burst)'],
+    ['Xlate-X · 设置', 'Xlate-X · Settings'], ['设置分类', 'Settings sections'], ['翻译失败，请重试', 'Translation failed; please try again'],
+    ['无法可靠识别源语言，请在设置页「翻译偏好」中手动指定源语言', 'The source language could not be identified reliably. Set it manually in Settings > Translation preferences.'],
+    ['无法可靠识别源语言，请在设置中手动指定', 'The source language could not be identified reliably. Set it manually in Settings.'],
+    ['内部调用缺少目标语言', 'Internal call is missing a target language'], ['不支持的目标语言，请更换目标语言', 'Target language is unsupported. Choose another language.'],
+    ['内部调用缺少源语言', 'Internal call is missing a source language'], ['源语言未知或不受支持', 'Source language is unknown or unsupported'],
+    ['引擎返回了未知的可用性状态', 'The engine returned an unknown availability state'], ['待翻译内容必须是字符串', 'Text to translate must be a string'],
+    ['待翻译内容为空', 'Text to translate is empty'], ['模型返回了空结果', 'The model returned an empty result'],
+    ['引擎实例已释放，请重试', 'The engine instance was disposed. Please try again.'], ['任务必须是函数', 'Task must be a function'],
+    ['队列已关闭', 'The queue is closed'], ['等令牌', 'Waiting for tokens'], ['调度任务必须是函数', 'Scheduled task must be a function'],
+    ['真正开始执行', 'Starting execution'], ['这是公式', 'This is a formula'], ['控件', 'control'],
+    ['翻译流程未启动（未处理任何段落）', 'Translation did not start (no paragraphs were processed)'],
+    ['段落统计不一致：processed =', 'Paragraph count mismatch: processed ='], ['当前是否可见', 'Whether currently visible'],
+    ['缺少合法的 tabId', 'Missing or invalid tab ID'], ['该操作仅允许扩展页面发起', 'This action can only be initiated by an extension page'],
+    ['内容脚本响应异常', 'Unexpected content script response'], ['非法源语言', 'Invalid source language'], ['非法目标语言', 'Invalid target language'],
+    ['缺少合法的缺失模型', 'Missing or invalid model list'], ['未授权的发送方', 'Unauthorized sender'], ['未声明', 'Not specified'],
+    ['语言检测模型加载超时', 'Language detection model load timed out'], ['待检测文本为空', 'Text to detect is empty'], ['源语言未定', 'Source language not determined'],
+    ['消息信封不合法', 'Invalid message envelope'], ['frameId 不合法', 'Invalid frame ID'], ['消息体超出大小限制', 'Message payload exceeds the size limit'],
+    ['未知的消息类型：', 'Unknown message type: '], ['未知模型', 'Unknown model'], ['英语', 'English'], ['简体中文', 'Simplified Chinese'], ['繁體中文', 'Traditional Chinese']
   ];
 
   LEGACY_REPLACEMENTS.sort((a, b) => b[0].length - a[0].length);
@@ -249,37 +270,46 @@
       [/^已完成 (\d+)\/(\d+)。进度也可在下方「语言模型」面板查看。$/, '$1/$2 completed. See progress in the Language models panel below.'],
       [/^已打开设置页，可一键下载 (\d+) 个缺失模型$/, '$1 missing models are ready to download in Settings'],
       [/^已恢复原文（清理 (\d+) 处译文）$/, 'Original restored (removed $1 translations)'],
-      [/^约 (.+) · 覆盖 (\d+) 个语言对 · 上限 (\d+) 条（已用 (\d+)%）(?: · 另有 (\d+) 条旧版本缓存待清理)?$/, (_, size, pairs, max, used, stale) => `About ${size} · ${pairs} language pairs · limit ${max} entries (${used}% used)${stale ? ` · ${stale} old cache entries to clear` : ''}`],
+      [/^约 (.+) · 覆盖 ([\d,]+) 个语言对 · 上限 ([\d,]+) 条（已用 (\d+)%）(?: · 另有 (\d+) 条旧版本缓存待清理)?$/, (_, size, pairs, max, used, stale) => `About ${size} · ${pairs} language pairs · limit ${max} entries (${used}% used)${stale ? ` · ${stale} old cache entries to clear` : ''}`],
+      [/^语言模型 (.+) 尚未下载，请在设置页「语言模型」中下载对应语言对$/, (_, pair) => `The language model for ${pair} has not been downloaded. Download it in Settings > Language models.`],
       [/^正在准备 (\d+) 个模型…$/, 'Preparing $1 models…']
     ];
     const dynamicFragments = [
-      [/(已处理) (\d+)\/(\d+) 段/g, '$2/$3 segments processed'],
-      [/(已翻译) (\d+) 段/g, '$2 segments translated'],
-      [/(失败) (\d+) 段/g, '$2 segments failed'],
-      [/(待滚动) (\d+) 段/g, '$2 segments waiting for scroll'],
+      [/(?:已处理) (\d+)\/(\d+) 段/g, (_, done, total) => `${done}/${total} segment${total === '1' ? '' : 's'} processed`],
+      [/(?:已翻译) (\d+) 段/g, (_, count) => `${count} segment${count === '1' ? '' : 's'} translated`],
+      [/(?:失败) (\d+) 段/g, (_, count) => `${count} segment${count === '1' ? '' : 's'} failed`],
+      [/(?:待滚动) (\d+) 段/g, (_, count) => `${count} segment${count === '1' ? '' : 's'} pending scroll`],
       [/正在翻译 (\d+)\/(\d+) 段/g, 'Translating $1/$2 segments'],
       [/ · (\d+)\/(\d+) 帧/g, ' · $1/$2 frames'],
       [/ · 另有 (\d+) 条旧版本缓存待清理/g, ' · $1 outdated cache entries to clear']
     ];
-    for (const [pattern, replacement] of dynamicFragments) result = result.replace(pattern, replacement);
     for (const [pattern, replacement] of patterns) result = result.replace(pattern, replacement);
+    for (const [pattern, replacement] of dynamicFragments) result = result.replace(pattern, replacement);
     return result;
   }
 
   function replaceLegacyText(value, language) {
     if (language !== 'en' || typeof value !== 'string') return value;
-    const dynamic = translateDynamicText(value);
-    if (dynamic !== value) return dynamic;
-    let result = value;
+
+    // HTML indentation and line wrapping must not prevent a whole sentence from matching.
+    const leading = (value.match(/^\s*/) || [''])[0];
+    const trailing = (value.match(/\s*$/) || [''])[0];
+    const normalized = value.trim().replace(/\s+/g, ' ').replace(/([，。；：]) /g, (match, punctuation) => punctuation);
+    let result = translateDynamicText(normalized);
+
     for (const [from, to] of LEGACY_REPLACEMENTS) {
-      const cjkLength = (from.match(/[\u3400-\u9fff]/g) || []).length;
+      const source = from.trim().replace(/\s+/g, ' ').replace(/([，。；：]) /g, (match, punctuation) => punctuation);
+      const cjkLength = (source.match(/[\u3400-\u9fff]/g) || []).length;
       if (cjkLength > 0 && cjkLength < 3) {
-        if (result === from) result = to;
+        if (result === source) result = to;
         continue;
       }
-      result = result.split(from).join(to);
+      result = result.split(source).join(to);
     }
-    return result;
+
+    if (result === normalized) return value;
+    result = result.replace(/[（）]/g, (punctuation) => punctuation === '（' ? '(' : ')').replace(/segments\(/g, 'segments (');
+    return `${leading}${result}${trailing}`;
   }
 
   function translateLegacy(root, language) {
