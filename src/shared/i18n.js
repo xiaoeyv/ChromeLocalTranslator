@@ -30,6 +30,12 @@
       'ui.targetLanguage': 'Target language',
       'ui.sourceLanguage': 'Source language',
       'ui.defaultMode': 'Default display mode',
+      'ui.navTranslation': 'Translation',
+      'ui.navModels': 'Models',
+      'ui.navPerformance': 'Cache & performance',
+      'ui.navAdvanced': 'Advanced',
+      'ui.navEnvironment': 'Environment',
+      'ui.inferenceRateLimit': 'Inference rate limit',
       'ui.optionEnglish': 'English',
       'ui.optionChinese': '简体中文'
     },
@@ -59,6 +65,12 @@
       'ui.targetLanguage': '目标语言',
       'ui.sourceLanguage': '源语言',
       'ui.defaultMode': '默认展示模式',
+      'ui.navTranslation': '翻译',
+      'ui.navModels': '模型',
+      'ui.navPerformance': '缓存与性能',
+      'ui.navAdvanced': '高级',
+      'ui.navEnvironment': '环境',
+      'ui.inferenceRateLimit': '推理限流',
       'ui.optionEnglish': 'English',
       'ui.optionChinese': '简体中文'
     }

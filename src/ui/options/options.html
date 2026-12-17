@@ -20,7 +20,15 @@
       调用 Chrome 内置 API 翻译。首次使用某个语言时，由 Chrome 联网下载语言模型。
     </p>
 
-    <section class="card">
+    <nav class="section-nav" aria-label="设置分类">
+      <a href="#translation-preferences" data-i18n="ui.navTranslation">翻译</a>
+      <a href="#language-models" data-i18n="ui.navModels">模型</a>
+      <a href="#cache-settings" data-i18n="ui.navPerformance">缓存与性能</a>
+      <a href="#advanced-settings" data-i18n="ui.navAdvanced">高级</a>
+      <a href="#environment" data-i18n="ui.navEnvironment">环境</a>
+    </nav>
+
+    <section class="card settings-section section-environment" id="environment">
       <h2 data-i18n="ui.environment">Environment</h2>
       <dl class="kv">
         <div class="kv-row">
@@ -43,7 +51,7 @@
       <p class="note" id="env-note"></p>
     </section>
 
-    <section class="card">
+    <section class="card settings-section section-models" id="language-models">
       <h2 data-i18n="ui.languageModels">Language models</h2>
 
       <div class="model-row">
@@ -100,7 +108,7 @@
       </p>
     </section>
 
-    <section class="card">
+    <section class="card settings-section section-cache" id="cache-settings">
       <h2 data-i18n="ui.translationCache">Translation cache</h2>
       <div class="model-row">
         <div class="model-info">
@@ -125,7 +133,7 @@
       </div>
     </section>
 
-    <section class="card">
+    <section class="card settings-section section-translation" id="translation-preferences">
       <h2 data-i18n="ui.translationPreferences">Translation preferences</h2>
 
       <div class="field">
@@ -189,8 +197,8 @@
       </div>
     </section>
 
-    <section class="card">
-      <h2>推理限流</h2>
+    <section class="card settings-section section-performance" id="rate-limit-settings">
+      <h2 data-i18n="ui.inferenceRateLimit">推理限流</h2>
       <div class="field field-inline">
         <div>
           <label for="rate-limit-enabled">启用推理限流</label>
@@ -220,7 +228,7 @@
       <p class="note">设置在下一次整页翻译或划词请求时生效（已打开页面会收到新的限流配置）。</p>
     </section>
 
-    <section class="card">
+    <section class="card settings-section section-advanced" id="advanced-settings">
       <h2 data-i18n="ui.advanced">Advanced</h2>
       <div class="field field-inline">
         <div>
