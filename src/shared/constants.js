@@ -189,6 +189,9 @@
     /** 整页翻译：单元数与总字符预算，超出即停（保护标签页） */
     PAGE_MAX_UNITS: 1200,
     PAGE_MAX_CHARS: 120000,
+    /** 设置页可选的整页段落预算；每个单元对应的总字符预算比例保持一致。 */
+    PAGE_BUDGET_UNIT_OPTIONS: [600, 1200, 2400, 4800, 9600, 19200],
+    PAGE_CHARS_PER_BUDGET_UNIT: 100,
     /** 单次送进模型的字符上限（超长段落按句子切分） */
     PAGE_CHUNK_CHARS: 900,
     /**
@@ -402,6 +405,7 @@
     sourceLang: 'auto',
     theme: 'auto',
     dynamicContent: true,
+    pageBudgetUnits: 1200,
     cacheEnabled: true,
     cacheMaxEntries: 5000,
     /** 推理限流（令牌桶）：Options 可调；关闭后不再按令牌桶等待 */

@@ -63,8 +63,8 @@ function makeElement(id, tag) {
 const ids = [
   'version', 'env-translator', 'env-detector', 'env-secure', 'env-browser', 'env-note',
   'source-lang', 'target-lang', 'default-mode', 'auto-prompt', 'auto-prompt-note',
-  'dynamic-content', 'translate-iframes',
-  'debug', 'save-state', 'model-source', 'model-target', 'detector-status', 'btn-detector',
+  'dynamic-content', 'translate-iframes', 'page-budget',
+  'debug', 'settings-toast', 'model-source', 'model-target', 'detector-status', 'btn-detector',
   'detector-note', 'pair-status', 'btn-pair', 'pair-note', 'btn-manage-languages',
   'manage-note', 'pair-progress', 'pair-progress-bar', 'engine-stats', 'cache-status',
   'cache-note', 'cache-enabled', 'cache-max', 'rate-limit-enabled', 'rate-limit-refill',
@@ -75,7 +75,7 @@ const elements = {};
 for (const id of ids) {
   const tag = id.startsWith('btn-')
     ? 'BUTTON'
-    : id.includes('-lang') || id === 'default-mode' || id === 'cache-max' ||
+    : id.includes('-lang') || id === 'default-mode' || id === 'cache-max' || id === 'page-budget' ||
         id === 'rate-limit-refill' || id === 'rate-limit-capacity'
       ? 'SELECT'
       : id === 'auto-prompt' || id.includes('content') || id.includes('iframes') ||
@@ -295,6 +295,21 @@ vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/ui/options/options.js'), 'u
       lastSaved.rateLimitCapacity === 32 &&
       lastSaved.rateLimitEnabled === true,
     lastSaved
+  );
+
+  check(
+    '页面预算默认回显并提供全部档位',
+    elements['page-budget'].value === '1200' &&
+      elements['page-budget'].children.length === sandbox.CLT.LIMITS.PAGE_BUDGET_UNIT_OPTIONS.length
+  );
+  elements['page-budget'].value = '4800';
+  elements['page-budget'].dispatch('change');
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  check('页面预算随表单保存', savedPayloads[savedPayloads.length - 1].pageBudgetUnits === 4800);
+  check(
+    '保存结果显示在顶部 Toast',
+    elements['settings-toast'].className === 'toast is-visible' &&
+      elements['settings-toast'].textContent === '已保存' && elements['settings-toast'].dataset.tone === 'ok'
   );
 
   let failed = 0;

@@ -11,6 +11,13 @@
 - **最低 Chrome 版本提升至 138**：`minimum_chrome_version` 由 128 调整为 138；移除 Chrome 128–137 的实验版 `window.ai` 兼容通道及 `capabilities()` / `canTranslate()` 旧分支，仅使用官方全局 `Translator` / `LanguageDetector` 的 `availability()` / `create()`；保留 API 能力检测与模型下载失败、用户手势、语言对不支持、取消等异常处理。
 - **隐私文案与文档修正**：准确区分扩展自身不包含网络请求代码与 Chrome 浏览器自身模型下载行为；明确整页翻译只读取 `title` / `alt` / `placeholder` / `aria-*` 等 DOM 属性而不读取输入框用户输入的 `value`；明确缓存保存原文前 80 字符预览（原文不超过 80 字符时即完整原文）；补充当前标签页 URL 的本地判断用途、可选 iframe 翻译与自动提示授权说明。
 
+## [1.2.1] — 2026-12-18
+
+### Added
+
+- 设置页可调整整页翻译段落上限，字符预算与动态内容预算同步调整。
+- 设置保存结果改为在页面顶部显示 Toast。
+
 ## [1.2.0] — 2026-12-16
 
 ### Added
@@ -259,6 +266,7 @@
 - 无痕模式不支持。
 - 已翻译页面再次翻译会先恢复再重译（幂等，但有重建开销）。
 
+[1.2.1]: https://github.com/xiaoeyv/Xlate-X/releases/tag/v1.2.1
 [1.2.0]: https://github.com/xiaoeyv/Xlate-X/releases/tag/v1.2.0
 [1.1.0]: https://github.com/xiaoeyv/Xlate-X/releases/tag/v1.1.0
 [1.0.3]: https://github.com/xiaoeyv/Xlate-X/releases/tag/v1.0.3

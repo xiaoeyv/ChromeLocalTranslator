@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="options.css" />
 </head>
 <body>
+  <div class="toast" id="settings-toast" role="status" aria-live="polite" aria-atomic="true"></div>
   <main class="page">
     <header class="page-head">
       <div class="brand">
@@ -185,6 +186,12 @@
         <input type="checkbox" id="dynamic-content" />
       </div>
 
+      <div class="field">
+        <label for="page-budget" data-i18n="ui.pageBudget">整页翻译段落上限</label>
+        <select id="page-budget"></select>
+        <p class="note" data-i18n="ui.pageBudgetHint">默认 1,200 段。总字符上限为段落上限的 100 倍，动态内容使用相同的段落上限。下次整页翻译时生效。</p>
+      </div>
+
       <div class="field field-inline">
         <div>
           <label for="translate-iframes">翻译 iframe 内部内容</label>
@@ -241,7 +248,6 @@
     </section>
 
     <footer class="page-foot">
-      <span class="save-state" id="save-state" role="status" aria-live="polite"></span>
       <span class="phase-tag">Phase 2 · 引擎</span>
     </footer>
   </main>

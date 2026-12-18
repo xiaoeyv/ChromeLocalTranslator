@@ -36,6 +36,8 @@
       'ui.navAdvanced': 'Advanced',
       'ui.navEnvironment': 'Environment',
       'ui.inferenceRateLimit': 'Inference rate limit',
+      'ui.pageBudget': 'Page translation segment limit',
+      'ui.pageBudgetHint': 'The default is 1,200 segments. The total character limit is 100 times the segment limit. Dynamic content uses the same segment limit. Changes apply to the next page translation.',
       'ui.optionEnglish': 'English',
       'ui.optionChinese': '简体中文'
     },
@@ -71,6 +73,8 @@
       'ui.navAdvanced': '高级',
       'ui.navEnvironment': '环境',
       'ui.inferenceRateLimit': '推理限流',
+      'ui.pageBudget': '整页翻译段落上限',
+      'ui.pageBudgetHint': '默认 1,200 段。总字符上限为段落上限的 100 倍，动态内容使用相同的段落上限。下次整页翻译时生效。',
       'ui.optionEnglish': 'English',
       'ui.optionChinese': '简体中文'
     }

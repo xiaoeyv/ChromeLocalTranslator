@@ -30,9 +30,10 @@
     autoPrompt: $('auto-prompt'),
     autoPromptNote: $('auto-prompt-note'),
     dynamic: $('dynamic-content'),
+    pageBudget: $('page-budget'),
     translateIframes: $('translate-iframes'),
     debug: $('debug'),
-    saveState: $('save-state'),
+    toast: $('settings-toast'),
     modelSource: $('model-source'),
     modelTarget: $('model-target'),
     detectorStatus: $('detector-status'),
@@ -127,14 +128,15 @@
     ui.progressBar.style.width = '0%';
   }
 
-  function flashSave(text, tone) {
-    ui.saveState.textContent = text;
-    ui.saveState.dataset.tone = tone || '';
+  function showToast(text, tone) {
+    ui.toast.textContent = CLT.I18N ? CLT.I18N.translateText(text) : text;
+    ui.toast.dataset.tone = tone || 'ok';
+    ui.toast.className = 'toast is-visible';
     if (flashTimer) clearTimeout(flashTimer);
     flashTimer = setTimeout(() => {
-      ui.saveState.textContent = '';
-      ui.saveState.dataset.tone = '';
-    }, 1800);
+      ui.toast.className = 'toast';
+      ui.toast.textContent = '';
+    }, tone === 'danger' ? 6000 : 3000);
   }
 
   function renderStats() {
@@ -258,6 +260,13 @@
       ui.cacheMax.appendChild(option);
     }
 
+    for (const value of CLT.LIMITS.PAGE_BUDGET_UNIT_OPTIONS) {
+      const option = document.createElement('option');
+      option.value = String(value);
+      option.textContent = value.toLocaleString('en-US');
+      ui.pageBudget.appendChild(option);
+    }
+
     for (const value of CLT.LIMITS.ENGINE_BUCKET_REFILL_OPTIONS) {
       const option = document.createElement('option');
       option.value = String(value);
@@ -305,6 +314,8 @@
       : CLT.DEFAULT_SETTINGS.defaultMode;
 
     ui.dynamic.checked = !!settings.dynamicContent;
+    ui.pageBudget.value = String(CLT.LIMITS.PAGE_BUDGET_UNIT_OPTIONS.includes(settings.pageBudgetUnits)
+      ? settings.pageBudgetUnits : CLT.DEFAULT_SETTINGS.pageBudgetUnits);
     ui.translateIframes.checked = settings.translateIframes === true;
     ui.autoPrompt.checked = settings.autoPrompt === true;
     ui.debug.checked = !!settings.debug;
@@ -339,6 +350,7 @@
       defaultMode: ui.defaultMode.value,
       autoPrompt: ui.autoPrompt.checked,
       dynamicContent: ui.dynamic.checked,
+      pageBudgetUnits: Number(ui.pageBudget.value),
       translateIframes: ui.translateIframes.checked,
       cacheEnabled: ui.cacheEnabled.checked,
       cacheMaxEntries: Number(ui.cacheMax.value),
@@ -352,18 +364,18 @@
   async function persist() {
     const res = await send(MSG_TYPES.SETTINGS_SET, readForm());
     if (!res.ok) {
-      flashSave(res.error.message, 'danger');
+      showToast(res.error ? res.error.message : '保存失败，请重试', 'danger');
       return;
     }
     if (res.data.rejected && res.data.rejected.length > 0) {
-      flashSave(`部分设置被拒绝：${res.data.rejected.map((item) => item.key).join(', ')}`, 'danger');
+      showToast(`部分设置被拒绝：${res.data.rejected.map((item) => item.key).join(', ')}`, 'danger');
       return;
     }
     ctx.settings = res.data.settings;
     if (CLT.I18N) CLT.I18N.apply(document, ctx.settings.language);
     applyRateLimitToEngine(ctx.settings);
     renderStats();
-    flashSave('已保存');
+    showToast('已保存');
   }
 
   function schedulePersist() {
@@ -804,7 +816,7 @@
         if (!granted) {
           ui.autoPrompt.checked = false;
           ui.autoPromptNote.textContent = '未获得站点授权，自动提示保持关闭；下次勾选时可以再试。';
-          flashSave('未授权，已保持关闭', 'danger');
+          showToast('未授权，已保持关闭', 'danger');
           return;
         }
         ui.autoPromptNote.textContent = AUTO_PROMPT_ON_NOTE;
@@ -905,6 +917,6 @@
 
   init().catch((err) => {
     console.error('[CLT] Options 初始化失败：', err);
-    flashSave('设置页初始化失败，请刷新重试', 'danger');
+    showToast('设置页初始化失败，请刷新重试', 'danger');
   });
 })();

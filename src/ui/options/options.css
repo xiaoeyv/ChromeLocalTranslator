@@ -50,6 +50,41 @@ body {
   margin: 0 auto;
 }
 
+.toast {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  z-index: 20;
+  max-width: min(90vw, 480px);
+  padding: 10px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  text-align: center;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, -8px);
+  transition: opacity 160ms ease, transform 160ms ease, visibility 160ms;
+  pointer-events: none;
+}
+
+.toast.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.toast[data-tone="danger"] {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+}
+
+.toast[data-tone="ok"] {
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
+}
+
 .page-head {
   display: flex;
   align-items: baseline;
@@ -473,14 +508,6 @@ input[type="checkbox"]:focus-visible {
   font-size: 11px;
 }
 
-.save-state {
-  min-height: 15px;
-}
-
-.save-state[data-tone="danger"] {
-  color: var(--danger);
-}
-
 .phase-tag {
   padding: 1px 7px;
   border-radius: 999px;
@@ -491,6 +518,10 @@ input[type="checkbox"]:focus-visible {
   html { scroll-behavior: auto; }
 
   .section-nav a {
+    transition: none;
+  }
+
+  .toast {
     transition: none;
   }
 

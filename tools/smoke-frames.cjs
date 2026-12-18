@@ -164,6 +164,12 @@ function check(name, cond, actual) {
     state.executeCalls
   );
   check('默认关闭时不返回 frames 聚合字段', res.data.frames === undefined, res.data);
+  check(
+    '单帧使用默认页面预算',
+    state.sent[0].payload.maxUnits === 1200 && state.sent[0].payload.maxChars === 120000 &&
+      state.sent[0].payload.maxDynamicUnits === 1200,
+    state.sent[0].payload
+  );
 
   // 开启多帧：枚举、逐帧降级、聚合
   state.settings = {
@@ -197,6 +203,21 @@ function check(name, cond, actual) {
     state.sent.every((item) => item.payload.maxUnits === 600 && item.payload.maxChars === 60000),
     state.sent
   );
+
+  const budgetUpdate = await dispatch(CLT.messages.createRequest('settings.set', { pageBudgetUnits: 4800 }));
+  check('页面预算可保存', budgetUpdate.ok && budgetUpdate.data.settings.pageBudgetUnits === 4800 &&
+    budgetUpdate.data.rejected.length === 0, budgetUpdate);
+  state.sent = [];
+  await dispatch(CLT.messages.createRequest('page.start', { tabId: 1, src: 'en', tgt: 'zh-Hans' }));
+  check(
+    '自定义预算同时应用于段落、字符和动态内容并按帧分配',
+    state.sent.length === 2 && state.sent.every((item) => item.payload.maxUnits === 2400 &&
+      item.payload.maxChars === 240000 && item.payload.maxDynamicUnits === 2400), state.sent
+  );
+  const invalidBudget = await dispatch(CLT.messages.createRequest('settings.set', { pageBudgetUnits: -1 }));
+  check('非法页面预算被拒绝并保留原值', invalidBudget.ok &&
+    invalidBudget.data.rejected.some((item) => item.key === 'pageBudgetUnits') &&
+    invalidBudget.data.settings.pageBudgetUnits === 4800, invalidBudget);
 
   // 保护模式聚合
   state.sent = [];

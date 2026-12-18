@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Xlate-X",
   "short_name": "Xlate-X",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "轻量、本地优先、隐私优先的浏览器内置 AI 翻译扩展：划词即时翻译、整页双语对照，翻译在设备端完成",
   "minimum_chrome_version": "138",
   "permissions": [

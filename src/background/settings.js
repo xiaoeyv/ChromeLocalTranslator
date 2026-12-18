@@ -14,6 +14,7 @@
     sourceLang: (v) => v === 'auto' || (typeof v === 'string' && CLT.LANGUAGES.some((item) => item.code === v)),
     theme: (v) => v === 'auto' || v === 'light' || v === 'dark',
     dynamicContent: (v) => typeof v === 'boolean',
+    pageBudgetUnits: (v) => Number.isInteger(v) && CLT.LIMITS.PAGE_BUDGET_UNIT_OPTIONS.includes(v),
     cacheEnabled: (v) => typeof v === 'boolean',
     cacheMaxEntries: (v) => Number.isInteger(v) && CLT.LIMITS.CACHE_MAX_ENTRY_OPTIONS.includes(v),
     rateLimitEnabled: (v) => typeof v === 'boolean',

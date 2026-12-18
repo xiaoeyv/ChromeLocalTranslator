@@ -183,6 +183,9 @@
         return;
       }
       const requestedMode = message.payload?.mode;
+      const budgetUnits = CLT.LIMITS.PAGE_BUDGET_UNIT_OPTIONS.includes(settings.pageBudgetUnits)
+        ? settings.pageBudgetUnits
+        : CLT.DEFAULT_SETTINGS.pageBudgetUnits;
       forwardPayload = {
         src,
         tgt,
@@ -193,6 +196,9 @@
           ? requestedMode
           : settings.defaultMode || CLT.DEFAULT_SETTINGS.defaultMode,
         restart: message.payload?.restart === true,
+        maxUnits: budgetUnits,
+        maxChars: budgetUnits * CLT.LIMITS.PAGE_CHARS_PER_BUDGET_UNIT,
+        maxDynamicUnits: budgetUnits,
         rateLimitEnabled: settings.rateLimitEnabled !== false,
         rateLimitRefill: Number.isInteger(settings.rateLimitRefill)
           ? settings.rateLimitRefill
@@ -240,7 +246,7 @@
     /**
      * 跨帧配额口径：顶层预算按「本轮可达帧数」等分，向下取整且每帧至少 1。
      * 这是路由层的硬停止策略——各帧 CS 仍只收集自己的 document，不跨 contentDocument。
-     * 单帧/开关关闭时不下发这些字段，行为与旧版完全一致。
+     * 单帧或开关关闭时使用完整预算。
      */
     if (
       message.type === MSG_TYPES.PAGE_START &&
@@ -248,11 +254,11 @@
       availability.frames.length > 1
     ) {
       const count = availability.frames.length;
-      forwardPayload.maxUnits = Math.max(1, Math.floor(CLT.LIMITS.PAGE_MAX_UNITS / count));
-      forwardPayload.maxChars = Math.max(1, Math.floor(CLT.LIMITS.PAGE_MAX_CHARS / count));
+      forwardPayload.maxUnits = Math.max(1, Math.floor(forwardPayload.maxUnits / count));
+      forwardPayload.maxChars = Math.max(1, Math.floor(forwardPayload.maxChars / count));
       forwardPayload.maxDynamicUnits = Math.max(
         1,
-        Math.floor(CLT.LIMITS.PAGE_DYNAMIC_MAX_UNITS / count)
+        Math.floor(forwardPayload.maxDynamicUnits / count)
       );
     }
 
